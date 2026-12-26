@@ -1,0 +1,54 @@
+/** Every sound is synthesised here: no samples, no licences, nothing to download. */
+export class Sound {
+  ctx: AudioContext | null = null; private out!: GainNode; private sfx!: GainNode; private mus!: GainNode; private noise!: AudioBuffer; private last: Record<string, number> = {}; volume = 0.8; music = 0.5; muted = false; heat = 0; playing = true; private next = 0; private beat = 0; private rot: { g: GainNode; o: OscillatorNode } | null = null;
+  start() {
+    if (this.ctx) { if (this.ctx.state !== 'running') void this.ctx.resume(); return; }
+    try { const c = (this.ctx = new AudioContext()), comp = c.createDynamicsCompressor(); this.out = c.createGain(); this.sfx = c.createGain(); this.mus = c.createGain(); comp.threshold.value = -16; comp.ratio.value = 5; this.sfx.connect(this.out); this.mus.connect(this.out); this.out.connect(comp); comp.connect(c.destination); this.noise = c.createBuffer(1, c.sampleRate, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; this.next = c.currentTime + 0.2; this.level(); const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), o = c.createOscillator(), og = c.createGain(); s.buffer = this.noise; s.loop = true; f.type = 'lowpass'; f.frequency.value = 420; g.gain.value = 0; o.type = 'square'; o.frequency.value = 13; og.gain.value = 0; const am = c.createGain(); am.gain.value = 0.5; o.connect(am.gain); s.connect(f); f.connect(am); am.connect(g); g.connect(this.sfx); s.start(); o.start(); this.rot = { g, o }; setInterval(() => this.tick(), 60); } catch { this.ctx = null; }
+  }
+  level() { if (!this.ctx) return; const t = this.ctx.currentTime; this.out.gain.setTargetAtTime(this.muted ? 0 : this.volume, t, 0.03); this.mus.gain.setTargetAtTime(this.music * 0.5, t, 0.1); }
+  rotor(v: number) { if (this.rot && this.ctx) this.rot.g.gain.setTargetAtTime(v * 0.5, this.ctx.currentTime, 0.15); }
+  private tone(f: number, t: number, len: number, g: number, type: OscillatorType = 'triangle', to = f, cut = 0, bus = this.sfx, pan = 0) { const c = this.ctx!, o = c.createOscillator(), a = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (to !== f) o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + len); a.gain.setValueAtTime(0.0001, t); a.gain.exponentialRampToValueAtTime(g, t + Math.min(0.008, len / 4)); a.gain.exponentialRampToValueAtTime(0.0001, t + len); let n: AudioNode = a; o.connect(a); if (cut) { const b = c.createBiquadFilter(); b.type = 'lowpass'; b.frequency.value = cut; n.connect(b); n = b; } if (pan) { const p = c.createStereoPanner(); p.pan.value = pan; n.connect(p); n = p; } n.connect(bus); o.start(t); o.stop(t + len + 0.02); }
+  private hiss(t: number, len: number, g: number, f: number, to = f, type: BiquadFilterType = 'bandpass', bus = this.sfx, pan = 0) { const c = this.ctx!, s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(); s.buffer = this.noise; s.loop = true; b.type = type; b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(Math.max(30, to), t + len); a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(0.0001, t + len); s.connect(b); b.connect(a); let n: AudioNode = a; if (pan) { const p = c.createStereoPanner(); p.pan.value = pan; n.connect(p); n = p; } n.connect(bus); s.start(t, Math.random()); s.stop(t + len); }
+  /** `near` is 1 beside the listener and 0 out of earshot; `pan` runs from -1 to 1. */
+  fx(n: string, near = 1, pan = 0, v = 0) {
+    const c = this.ctx; if (!c || c.state !== 'running' || near < 0.04) return; const t = c.currentTime, gap = ({ rifle: 0.04, mg: 0.06, gun: 0.1, flame: 0.09, bite: 0.07, squish: 0.05, boom: 0.06, crack: 0.05 } as Record<string, number>)[n] ?? 0.03; if (t - (this.last[n] || 0) < gap) return; this.last[n] = t; const j = 0.93 + Math.random() * 0.14, g = near * near; const T = (f: number, l: number, a: number, ty?: OscillatorType, to?: number, cut?: number, d = 0) => this.tone(f, t + d, l, a, ty, to, cut, this.sfx, pan), H = (l: number, a: number, f: number, to?: number, ty?: BiquadFilterType, d = 0) => this.hiss(t + d, l, a, f, to, ty, this.sfx, pan);
+    switch (n) {
+      case 'myrifle': H(0.13, 0.5, 2600 * j, 500); T(190 * j, 0.1, 0.42, 'triangle', 60); H(0.03, 0.3, 6000, 4000, 'highpass'); break;
+      case 'rifle': H(0.11, 0.3 * g, 1900 * j, 400); T(160 * j, 0.07, 0.16 * g, 'triangle', 60); break;
+      case 'mg': case 'gun': H(0.08, 0.3 * g, 1300 * j, 400); T(120 * j, 0.07, 0.22 * g, 'square', 60, 700); break;
+      case 'rocket': H(0.55, 0.45 * g, 900, 2600); T(130, 0.2, 0.3 * g, 'sawtooth', 50, 600); break;
+      case 'cannon': H(0.4, 0.7 * g, 1200, 90, 'lowpass'); T(120, 0.35, 0.6 * g, 'sine', 32); break;
+      case 'mortar': T(210, 0.16, 0.5 * g, 'sine', 70); H(0.12, 0.25 * g, 700); break;
+      case 'throw': H(0.16, 0.2 * g, 700, 1900); break;
+      case 'boom': H(0.75, 0.85 * g, 1100, 60, 'lowpass'); T(95, 0.6, 0.7 * g, 'sine', 26); H(0.3, 0.22 * g, 3000, 700, 'bandpass', 0.05); break;
+      case 'flame': H(0.2, 0.25 * g, 700 * j, 420); break;
+      case 'bite': H(0.05, 0.22 * g, 3200 * j, 1500); T(330 * j, 0.05, 0.08 * g, 'square', 180, 1400); break;
+      case 'squish': H(0.14, 0.3 * g, 1500 * j, 300); T(420 * j, 0.12, 0.12 * g, 'sawtooth', 90, 1300); if (v) { T(90, 0.5, 0.4 * g, 'sawtooth', 35, 500); } break;
+      case 'crack': T(900 * j, 0.04, 0.16 * g, 'square', 400, 2600); T(620 * j, 0.06, 0.14 * g, 'square', 300, 2200, 0.05); break;
+      case 'hit': T(1500, 0.045, 0.13, 'square', 1200, 4000); break;
+      case 'kill': T(1100, 0.06, 0.16, 'square', 1100, 4000); T(1650, 0.1, 0.16, 'square', 1650, 4000, 0.06); break;
+      case 'hurt': T(210 * j, 0.16, 0.34, 'sawtooth', 80, 900); H(0.08, 0.2, 800); break;
+      case 'down': T(390, 0.9, 0.3, 'sawtooth', 50, 1100); break;
+      case 'click': T(1700, 0.03, 0.1, 'square', 1200, 3000); break;
+      case 'reload': T(700, 0.04, 0.12, 'square', 500, 2500); T(1000, 0.05, 0.14, 'square', 700, 3000, 0.12); break;
+      case 'ui': T(620, 0.06, 0.1); T(930, 0.08, 0.08, 'triangle', 930, 0, 0.04); break;
+      case 'no': T(170, 0.13, 0.18, 'square', 125, 900); break;
+      case 'buy': [0, 4, 7].forEach((s, i) => T(440 * 2 ** (s / 12), 0.13, 0.12, 'triangle', undefined, 0, i * 0.05)); break;
+      case 'order': T(784, 0.07, 0.12, 'square', 784, 2600); T(1046, 0.1, 0.12, 'square', 1046, 2600, 0.08); break;
+      case 'deploy': [0, 0, 7].forEach((s, i) => T(392 * 2 ** (s / 12), 0.11, 0.14, 'sawtooth', undefined, 1800, i * 0.09)); break;
+      case 'take': [0, 4, 7, 12].forEach((s, i) => T(392 * 2 ** (s / 12), 0.24, 0.16, 'sawtooth', undefined, 2200, i * 0.1)); break;
+      case 'lose': [7, 3, 0].forEach((s, i) => T(294 * 2 ** (s / 12), 0.26, 0.16, 'sawtooth', undefined, 1400, i * 0.13)); break;
+      case 'swarm': for (let i = 0; i < 9; i++) H(0.07, 0.22, 2400 + (i % 3) * 700, 900, 'bandpass', i * 0.075); T(98, 1.2, 0.3, 'sawtooth', 92, 500); T(104, 1.2, 0.3, 'sawtooth', 99, 500); break;
+      case 'win': [0, 4, 7, 12, 7, 12, 16].forEach((s, i) => T(392 * 2 ** (s / 12), i === 6 ? 1 : 0.2, 0.18, 'sawtooth', undefined, 2600, i * 0.15)); break;
+      case 'defeat': [7, 5, 3, 0].forEach((s, i) => T(262 * 2 ** (s / 12), 0.5, 0.18, 'sawtooth', undefined, 1200, i * 0.28)); break;
+    }
+  }
+  private tick() { const c = this.ctx!; if (c.state !== 'running') return; if (this.next < c.currentTime) this.next = c.currentTime + 0.05; while (this.next < c.currentTime + 0.18) { if (this.playing) this.bar(this.next, this.beat); this.beat++; this.next += 60 / 112 / 4; } }
+  /** Toy-box march: hand drums and a marimba line, with a snare that joins when the shooting is close. */
+  private bar(t: number, b: number) {
+    const s = b & 15, bar = (b >> 4) & 7, r = 196 * 2 ** ([0, 0, 5, 0, -2, -2, 3, 5][bar] / 12), n = (x: number) => r * 2 ** (x / 12), h = this.heat, M = this.mus;
+    if (s === 0 || s === 10 || (h > 0.5 && s === 6)) this.tone(98, t, 0.2, 0.5, 'sine', 48, 0, M); if (s % 4 === 2 || s === 7) this.tone(230, t, 0.09, 0.16, 'sine', 170, 0, M, 0.3); if (s === 12 || s === 15) this.tone(310, t, 0.07, 0.14, 'sine', 240, 0, M, -0.3); if (s % 2 === 0) this.hiss(t, 0.03, 0.05, 7500, 6000, 'highpass', M, 0.2);
+    if (h > 0.25 && (s === 4 || s === 12 || ((s === 14 || s === 15) && bar % 2))) this.hiss(t, 0.1, 0.1 + h * 0.14, 2200, 1400, 'bandpass', M);
+    const mel = [0, -1, 7, -1, 4, 7, -1, 9, 12, -1, 9, 7, -1, 4, 2, -1][(s + (bar % 2) * 4) & 15]; if (mel >= 0 && bar % 4 !== 3) { this.tone(n(12 + mel), t, 0.2, 0.11, 'sine', n(12 + mel), 0, M, -0.15); this.tone(n(24 + mel), t, 0.05, 0.04, 'triangle', n(24 + mel), 0, M, -0.15); } if (s % 8 === 0 || s === 6) this.tone(n(0) / 2, t, 0.24, 0.22, 'triangle', n(0) / 2, 500, M); if (bar > 3 && s === 0) for (const x of [0, 4, 7]) this.tone(n(x), t, 1.8, 0.04, 'sawtooth', n(x), 700, M, 0.2);
+  }
+}
