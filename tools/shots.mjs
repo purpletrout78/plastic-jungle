@@ -1,0 +1,14 @@
+import { chromium } from 'playwright';
+const url = process.argv[2] || 'http://localhost:5210/?qa', out = process.argv[3] || '.';
+const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: { width: 1440, height: 810 } });
+p.on('pageerror', (e) => console.log('ERR', e.message, (e.stack || '').split('\n')[1])); p.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(m.type(), m.text().slice(0, 300)));
+await p.goto(url); await p.waitForSelector('text=Against bots'); await p.waitForTimeout(1500); await p.screenshot({ path: out + '/1-title.png' });
+await p.click('text=Against bots'); await p.waitForTimeout(1500); await p.screenshot({ path: out + '/2-spawn.png' });
+await p.evaluate(() => { const s = qa.sim; s.armies[0].cash = 900; }); for (const k of ['4', '6', '7', '5']) await p.keyboard.press(k); await p.keyboard.down('w'); await p.waitForTimeout(3500); await p.keyboard.up('w'); await p.screenshot({ path: out + '/3-run.png' });
+const tp = (x, z, yaw, sec = 0, pitch = -0.08) => p.evaluate(([x, z, yaw, sec, pitch]) => { qa.step(sec); const h = qa.sim.byPid('me'); h.hp = 100; h.dead = false; h.x = x; h.z = z; qa.me.x = x; qa.me.z = z; qa.me.yaw = yaw; qa.me.pitch = pitch; }, [x, z, yaw, sec, pitch]);
+await tp(-48, -38, 1.9, 25); await p.waitForTimeout(700); await p.mouse.down(); await p.waitForTimeout(350); await p.screenshot({ path: out + '/4-fight.png' }); await p.mouse.up();
+await tp(-12, -66, 2.8, 5); await p.keyboard.press('3'); await p.waitForTimeout(500); await p.mouse.down(); await p.waitForTimeout(600); await p.screenshot({ path: out + '/5-ants.png' }); await p.mouse.up();
+await tp(-14, 4, 1.4, 20); await p.waitForTimeout(900); await p.screenshot({ path: out + '/6-center.png' });
+await p.keyboard.press('Tab'); await p.waitForTimeout(700); await p.mouse.move(300, 200); await p.mouse.down(); await p.mouse.move(1100, 600, { steps: 5 }); await p.screenshot({ path: out + '/7-command.png' }); await p.mouse.up(); await p.waitForTimeout(200); await p.keyboard.press('Tab'); await p.waitForTimeout(400);
+const t = await p.evaluate(() => { const s = qa.sim, k = [...s.bodies.values()].find((b) => b.team === 0 && b.k === 2), h = s.byPid('me'); if (!k) return 0; h.dead = false; h.hp = 100; h.x = qa.me.x = k.x + 3; h.z = qa.me.z = k.z; return 1; }); await p.keyboard.press('f'); await p.waitForTimeout(900); await p.screenshot({ path: out + '/8-tank.png' }); console.log('tank', t, 'ride', await p.evaluate(() => qa.me.ride));
+console.log('frame ms', await p.evaluate(() => qa.view.frameMs), 'calls', await p.evaluate(() => [qa.view.r.info.render.calls, qa.view.r.info.render.triangles, qa.view.pr])); await b.close();
