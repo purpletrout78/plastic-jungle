@@ -26,7 +26,7 @@ export const RECRUITS: Recruit[] = [
 ];
 export const SUPPLY: Record<number, number> = { [K.Rifle]: 1, [K.Mortar]: 2, [K.Tank]: 4, [K.Heli]: 4, [K.Bunker]: 2 };
 export const SUPPLY_CAP = 60, START_CASH = 180, INCOME = 4.2, INCOME_POINT = 1.6, TICKETS = 450, CONTROL_TIME = 20, RESPAWN = 5, CAP_R = 10;
-export const BUNKER_COST = 90, BUNKER_SUPPLY = 2, BUNKER_ARC = Math.PI / 3, BUNKER_CONTROL_R = 26, BUNKER_MAX = 8;
+export const BUNKER_COST = 160, BUNKER_SUPPLY = 2, BUNKER_ARC = Math.PI / 3, BUNKER_CONTROL_R = 26, BUNKER_MAX_SECTION = 3;
 export interface Weapon { name: string; rate: number; mag: number; reload: number }
 export const WEAPONS: Weapon[] = [
   { name: 'Rifle', rate: 0.11, mag: 30, reload: 1.3 },

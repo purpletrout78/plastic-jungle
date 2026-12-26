@@ -1,4 +1,4 @@
-import { K, DEFS, RECRUITS, SUPPLY, SUPPLY_CAP, START_CASH, INCOME, INCOME_POINT, TICKETS, CONTROL_TIME, RESPAWN, CAP_R, WEAPONS, NADE_CD, LEVELS, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC, BUNKER_CONTROL_R, BUNKER_MAX } from './defs';
+import { K, DEFS, RECRUITS, SUPPLY, SUPPLY_CAP, START_CASH, INCOME, INCOME_POINT, TICKETS, CONTROL_TIME, RESPAWN, CAP_R, WEAPONS, NADE_CD, LEVELS, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC, BUNKER_CONTROL_R, BUNKER_MAX_SECTION } from './defs';
 import { BASES, POINTS, HILLS, ground, collide, sees, cast, near, wet, EDGE } from './map';
 
 export interface Order { t: 'go' | 'follow'; x: number; z: number; h: number }
@@ -19,7 +19,7 @@ export const flies = (k: K) => k === K.Heli || k === K.Wasp;
 /** Every rule of the war, with no graphics. One browser runs it; the others are told the result. */
 export class Sim {
   t = 0; bodies = new Map<number, Body>(); points: Point[] = POINTS.map(() => ({ v: 0, owner: -1, hot: 0 })); armies: Army[] = [0, 1].map(() => ({ cash: START_CASH, tickets: TICKETS, queue: [], hold: 0 }));
-  ev: Ev[] = []; shells: Shell[] = []; winner = -1; total = false; private ids = 1; private slots = 0; private hillT = HILLS.map(() => 0); private swarmT = 55; private swarms = 0; private bot = [0, 1].map(() => ({ buy: 0, ord: 2, n: 0 })); private snapN = 0;
+  ev: Ev[] = []; shells: Shell[] = []; winner = -1; total = false; private ids = 1; private slots = 0; private hillT = HILLS.map(() => 0); private swarmT = 55; private swarms = 0; private bot = [0, 1].map(() => ({ buy: 0, ord: 2, n: 0, bunker: 16 })); private snapN = 0;
   constructor(public level = 1) { HILLS.forEach((_, i) => this.addHill(i)); for (const t of [0, 1]) for (let i = 0; i < 4; i++) this.spawn(K.Rifle, t, BASES[t].x + (t ? -8 : 8), (i - 1.5) * 3); }
   get list() { return [...this.bodies.values()]; }
   heroes(team = -1) { const o: Body[] = []; for (const b of this.bodies.values()) if (b.hero && (team < 0 || b.team === team)) o.push(b); return o; }
@@ -49,23 +49,34 @@ export class Sim {
   // ---- what a commander can do
   buy(team: number, i: number, by = 0) { const r = RECRUITS[i], a = this.armies[team]; if (!r || this.winner >= 0) return 'no'; if (a.cash < r.cost) return 'Not enough plastic'; if (this.supply(team) + r.supply * r.n > SUPPLY_CAP) return 'Army is full'; if (a.queue.length >= 10) return 'Recruiting queue is full'; a.cash -= r.cost; a.queue.push({ i, t: r.time, h: by }); return ''; }
   order(team: number, ids: number[] | null, t: 'go' | 'follow', x: number, z: number, h = 0) { let c = 0; for (const b of this.bodies.values()) if (b.team === team && !b.hero && !b.driver && b.k !== K.Bunker && (!ids || ids.includes(b.id))) { b.ord = { t, x: Math.max(-EDGE, Math.min(EDGE, x)), z: Math.max(-EDGE, Math.min(EDGE, z)), h }; b.tgt = 0; c++; } return c; }
-  isControlled(team: number, x: number, z: number): boolean {
-    if (hyp(x - BASES[team].x, z - BASES[team].z) <= BUNKER_CONTROL_R) return true;
-    for (let i = 0; i < POINTS.length; i++) if (this.points[i].owner === team && hyp(x - POINTS[i].x, z - POINTS[i].z) <= BUNKER_CONTROL_R) return true;
-    return false;
+  bunkerSection(team: number, x: number, z: number): number {
+    let best = -1, bd = BUNKER_CONTROL_R + 1e-6;
+    const db = hyp(x - BASES[team].x, z - BASES[team].z);
+    if (db <= bd) { bd = db; best = POINTS.length; }
+    for (let i = 0; i < POINTS.length; i++) if (this.points[i].owner === team) {
+      const dp = hyp(x - POINTS[i].x, z - POINTS[i].z);
+      if (dp <= bd) { bd = dp; best = i; }
+    }
+    return best;
   }
+  sectionBunkers(team: number, sec: number): number {
+    const c = sec === POINTS.length ? BASES[team] : POINTS[sec];
+    let count = 0;
+    for (const b of this.bodies.values()) if (b.team === team && b.k === K.Bunker && !b.dead && hyp(b.x - c.x, b.z - c.z) <= BUNKER_CONTROL_R) count++;
+    return count;
+  }
+  isControlled(team: number, x: number, z: number): boolean { return this.bunkerSection(team, x, z) >= 0; }
   canPlaceBunker(team: number, x: number, z: number): string {
     if (this.winner >= 0) return 'no';
     if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > EDGE - 4 || Math.abs(z) > EDGE - 4) return 'Out of bounds';
     if (wet(x, z)) return 'Cannot build in water';
-    if (!this.isControlled(team, x, z)) return 'Must be near a point or base you control';
+    const sec = this.bunkerSection(team, x, z);
+    if (sec < 0) return 'Must be near a point or base you control';
+    if (this.sectionBunkers(team, sec) >= BUNKER_MAX_SECTION) return `Max ${BUNKER_MAX_SECTION} bunkers in this section`;
     for (const p of near(x, z)) if (hyp(x - p.x, z - p.z) < p.r + DEFS[K.Bunker].r + 0.6) return 'Blocked by obstacle';
-    let count = 0;
     for (const b of this.bodies.values()) {
       if ((b.k === K.Bunker || b.k === K.Hill) && !b.dead && hyp(x - b.x, z - b.z) < DEFS[b.k].r + DEFS[K.Bunker].r + 1.0) return 'Too close to another structure';
-      if (b.team === team && b.k === K.Bunker && !b.dead) count++;
     }
-    if (count >= BUNKER_MAX) return 'Bunker limit reached';
     if (this.armies[team].cash < BUNKER_COST) return 'Not enough plastic';
     if (this.supply(team) + BUNKER_SUPPLY > SUPPLY_CAP) return 'Army is full';
     return '';
@@ -237,7 +248,30 @@ export class Sim {
   }
   // ---- the bot commander: buys a mixed army, splits it between the best two targets
   private command(t: number, dt: number, aim: number) {
-    const B = this.bot[t], a = this.armies[t]; if ((B.buy -= dt) <= 0) {
+    const B = this.bot[t], a = this.armies[t];
+    const mobile = this.list.filter((b) => b.team === t && !b.hero && b.k !== K.Bunker).length;
+    const foeBase = BASES[1 - t];
+    const wantBunker = (B.bunker -= dt) <= 0 && mobile >= 5 && this.supply(t) + BUNKER_SUPPLY <= SUPPLY_CAP;
+    let savingForBunker = false;
+    if (wantBunker) {
+      const secs = POINTS.map((_, i) => i).filter((i) => this.points[i].owner === t && this.sectionBunkers(t, i) < BUNKER_MAX_SECTION).sort((x, y) => hyp(POINTS[x].x - foeBase.x, POINTS[x].z - foeBase.z) - hyp(POINTS[y].x - foeBase.x, POINTS[y].z - foeBase.z));
+      if (this.sectionBunkers(t, POINTS.length) < Math.min(2, BUNKER_MAX_SECTION)) secs.push(POINTS.length);
+      if (secs.length) {
+        if (a.cash >= BUNKER_COST) {
+          let built = false;
+          placed: for (const sec of secs) {
+            const C = sec === POINTS.length ? BASES[t] : POINTS[sec], cnt = this.sectionBunkers(t, sec);
+            const baseYaw = Math.atan2(foeBase.x - C.x, foeBase.z - C.z), fan = [0, 0.55, -0.55][cnt % 3];
+            for (const dist of [12, 16, 20, 9]) for (const da of [0, 0.35, -0.35, 0.7, -0.7]) {
+              const ang = baseYaw + fan + da, px = C.x + Math.sin(ang) * dist, pz = C.z + Math.cos(ang) * dist;
+              if (!this.placeBunker(t, px, pz, baseYaw + fan * 0.5)) { built = true; break placed; }
+            }
+          }
+          B.bunker = built ? 24 - aim * 8 : 10;
+        } else savingForBunker = true;
+      } else B.bunker = 12;
+    }
+    if (!savingForBunker && (B.buy -= dt) <= 0) {
       B.buy = 0.8; const mine = this.list.filter((b) => b.team === t), foe = this.list.filter((b) => b.team === 1 - t), n = (l: Body[], k: K) => l.filter((b) => b.k === k).length; let i = [0, 0, 1, 0, 2, 0, 3, 2, 1][B.n % 9]; if (n(mine, K.Rifle) < 3 && this.bot[t].n % 2) i = 0; else if (n(foe, K.Heli) > 1 && n(mine, K.Rifle) < 11) i = 0; if (!this.buy(t, i)) B.n++; else if (this.supply(t) + RECRUITS[i].supply * RECRUITS[i].n > SUPPLY_CAP) B.n++;
     }
     if ((B.ord -= dt) > 0) return; B.ord = 6 - aim * 5; const mine = this.list.filter((b) => b.team === t && !b.hero && b.k !== K.Bunker); const hero = this.heroes(t)[0], c = { x: 0, z: 0 }; for (const m of mine.length ? mine : hero ? [hero] : []) { c.x += m.x / Math.max(1, mine.length); c.z += m.z / Math.max(1, mine.length); }

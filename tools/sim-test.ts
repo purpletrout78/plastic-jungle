@@ -1,10 +1,10 @@
 import { Sim } from '../src/sim';
-import { K, DEFS, LEVELS, SUPPLY_CAP, BUNKER_COST, BUNKER_SUPPLY, BUNKER_CONTROL_R } from '../src/defs';
+import { K, DEFS, LEVELS, SUPPLY_CAP, BUNKER_COST, BUNKER_SUPPLY, BUNKER_CONTROL_R, BUNKER_MAX_SECTION } from '../src/defs';
 import { PROPS, BASES, POINTS } from '../src/map';
 let bad = 0; const ok = (n: string, v: boolean, x: unknown = '') => { console.log(v ? 'PASS' : 'FAIL', n, x); if (!v) bad++; };
 const kinds: Record<string, number> = {}; PROPS.forEach((p) => (kinds[p.k] = (kinds[p.k] || 0) + 1)); console.log('props', PROPS.length, kinds);
 const wins = [0, 0], times: number[] = []; let ms = 0, steps = 0, total = 0, size = 0;
-for (let g = 0; g < 10; g++) { const s = new Sim(1); s.staff(); const bought = [0, 0, 0, 0]; let nan = false, own = 0; while (s.winner < 0 && s.t < 1800) { const a = performance.now(); s.step(1 / 30); ms += performance.now() - a; steps++; for (const e of s.ev) { if (e[0] === 'new') bought[e[2] as number]++; } if (steps % 900 === 0) { size = Math.max(size, JSON.stringify(s.snapshot(s.ev)).length); for (const b of s.bodies.values()) if (!Number.isFinite(b.x + b.z + b.hp)) nan = true; } own = Math.max(own, s.owned(0), s.owned(1)); s.ev.length = 0; }
+for (let g = 0; g < 10; g++) { const s = new Sim(1); s.staff(); const bought = [0, 0, 0, 0]; let nan = false, own = 0; while (s.winner < 0 && s.t < 1800) { const a = performance.now(); s.step(1 / 30); ms += performance.now() - a; steps++; for (const e of s.ev) { if (e[0] === 'new' && (e[2] as number) < 4) bought[e[2] as number]++; } if (steps % 900 === 0) { size = Math.max(size, JSON.stringify(s.snapshot(s.ev)).length); for (const b of s.bodies.values()) if (!Number.isFinite(b.x + b.z + b.hp)) nan = true; } own = Math.max(own, s.owned(0), s.owned(1)); s.ev.length = 0; }
   ok('war ends ' + g, s.winner >= 0 && !nan, `winner ${s.winner} at ${(s.t / 60).toFixed(1)} min, total=${s.total}, most points ${own}, tickets ${s.armies.map((a) => a.tickets | 0)}, bought r/m/t/h ${bought}, bug kills ${s.heroes().map((h) => h.hero!.bugs)}`); if (s.winner >= 0) wins[s.winner]++; if (s.total) total++; times.push(s.t / 60); }
 console.log('wins', wins, 'total control', total, 'mean min', (times.reduce((a, b) => a + b) / times.length).toFixed(1), 'ms/step', (ms / steps).toFixed(3), 'max snapshot bytes', size);
 { // rules a player leans on
@@ -38,6 +38,26 @@ console.log('wins', wins, 'total control', total, 'mean min', (times.reduce((a, 
   const cash1 = s.armies[0].cash, sup1 = s.supply(0);
   ok('placeBunker succeeds near owned point', s.placeBunker(0, POINTS[0].x + 3, POINTS[0].z, 0.75) === '');
   ok('placeBunker deducts cost and adds supply (point)', s.armies[0].cash === cash1 - BUNKER_COST && s.supply(0) === sup1 + BUNKER_SUPPLY);
+  ok('higher bunker price', BUNKER_COST >= 150, BUNKER_COST);
+  s.armies[0].cash = 1000;
+  ok('max 3 bunkers per section: 2nd succeeds', s.placeBunker(0, POINTS[0].x - 5, POINTS[0].z + 4, 0) === '');
+  ok('max 3 bunkers per section: 3rd succeeds', s.placeBunker(0, POINTS[0].x + 4, POINTS[0].z - 7, 0) === '');
+  ok('max 3 bunkers per section: 4th rejected', s.placeBunker(0, POINTS[0].x - 6, POINTS[0].z - 6, 0).includes(String(BUNKER_MAX_SECTION)));
+  ok('another controlled section still allows bunkers', s.placeBunker(0, BASES[0].x + 15, BASES[0].z + 7, 0) === '');
+
+  // AI commander places bunkers on its own
+  const ai = new Sim(2);
+  ai.staff();
+  ai.armies[1].cash = 900;
+  ai.points[4].owner = 1;
+  for (let i = 0; i < 6; i++) ai.spawn(K.Rifle, 1, BASES[1].x - 8, (i - 2.5) * 2);
+  let aiBunkers = 0;
+  for (let i = 0; i < 30 * 50; i++) {
+    ai.step(1 / 30);
+    ai.ev.length = 0;
+    aiBunkers = Math.max(aiBunkers, ai.list.filter((b) => b.team === 1 && b.k === K.Bunker).length);
+  }
+  ok('AI enemy places bunkers', aiBunkers > 0, aiBunkers);
 
   const ptBunker = s.list.find((b) => b.k === K.Bunker && b.team === 0 && Math.hypot(b.x - POINTS[0].x, b.z - POINTS[0].z) < 5)!;
   const bx0 = ptBunker.x, bz0 = ptBunker.z;
