@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.opengame/
+*.local
+.env*
+.vercel
+.opengame/
+media/
+.opengame/

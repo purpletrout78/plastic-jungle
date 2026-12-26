@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plastic Jungle</title>
+<meta name="description" content="Two toy armies fight for a garden jungle, and the ants fight both of them.">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+</head>
+<body>
+<canvas id="c" aria-label="Game view"></canvas>
+<div id="hud" hidden>
+  <div id="top"><div class="side a"><b></b><span>Cobalt</span><div class="tk"><i></i></div></div><div id="pts"></div><div class="side b"><b></b><span>Amber</span><div class="tk"><i></i></div></div><p id="hold"></p></div>
+  <div id="todo"></div>
+  <div id="marks"></div><div id="dirs"></div><div id="vig"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><u></u></div><div id="hit"></div>
+  <div id="cap"><span></span><div><i></i></div></div>
+  <div id="banner" role="status"><b></b><span></span></div><div id="toast" role="status"></div><div id="prompt"></div>
+  <div id="me"><div id="hp"><i></i><b></b></div><div id="gun"><b></b><span></span></div><div id="nade"></div></div>
+  <div id="bar"></div>
+  <div id="side"><canvas id="map" width="400" height="400"></canvas><p id="net"></p></div>
+  <div id="dead"><b>You are down</b><span></span></div><div id="box"></div><p id="cmdtip"></p>
+</div>
+<div id="menu"></div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

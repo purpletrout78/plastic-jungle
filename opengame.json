@@ -1,0 +1,21 @@
+{
+  "title": "Plastic Jungle",
+  "tagline": "Two toy armies fight for a garden. The ants fight everyone.",
+  "description": "You are a plastic sergeant in a garden as big as a jungle. Shoot, torch and blast your way to five flags, and spend the plastic they earn on riflemen, mortars, tanks and helicopters. Send your army where you aim, open the command view to plan like a general, or climb into a tank and drive it yourself. Ants, beetles and wasps attack both sides, and the colony marches on whoever is winning. Play against bots, or let up to three friends drop into your war at any moment.",
+  "genre": "shooter-survival",
+  "kind": "game",
+  "build": { "command": "npm run build", "output": "dist" },
+  "controls": ["keyboard", "mouse"],
+  "players": { "mode": "private", "min": 1, "max": 4 },
+  "requires": { "renderer": "webgl2", "desktopOnly": true },
+  "leaderboards": [{ "key": "war", "order": "desc", "label": "War score", "min": 0, "max": 100000 }],
+  "achievements": [
+    { "id": "first_flag", "title": "First flag", "description": "Capture a point in person." },
+    { "id": "behind_the_wheel", "title": "Behind the wheel", "description": "Take over a tank or a helicopter." },
+    { "id": "exterminator", "title": "Exterminator", "description": "Destroy an anthill." },
+    { "id": "first_win", "title": "Garden party", "description": "Win a war." },
+    { "id": "total_control", "title": "Total control", "description": "Win by holding all five points at once." },
+    { "id": "drop_in", "title": "Not just bots", "description": "Win a war online." }
+  ],
+  "sdk": "^0.5"
+}
