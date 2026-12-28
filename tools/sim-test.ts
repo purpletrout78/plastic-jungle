@@ -1,6 +1,6 @@
 import { Sim } from '../src/sim';
 import { K, DEFS, LEVELS, SUPPLY_CAP, BUNKER_COST, BUNKER_SUPPLY, BUNKER_CONTROL_R, BUNKER_MAX_SECTION } from '../src/defs';
-import { PROPS, BASES, POINTS } from '../src/map';
+import { PROPS, BASES, POINTS, setMap, wet, type MapId } from '../src/map';
 let bad = 0; const ok = (n: string, v: boolean, x: unknown = '') => { console.log(v ? 'PASS' : 'FAIL', n, x); if (!v) bad++; };
 const kinds: Record<string, number> = {}; PROPS.forEach((p) => (kinds[p.k] = (kinds[p.k] || 0) + 1)); console.log('props', PROPS.length, kinds);
 const wins = [0, 0], times: number[] = []; let ms = 0, steps = 0, total = 0, size = 0;
@@ -107,6 +107,36 @@ console.log('wins', wins, 'total control', total, 'mean min', (times.reduce((a, 
     !!cb && cb.k === K.Bunker && Math.abs(cb.yaw - bunker.yaw) < 0.03 && Math.abs(cb.aim - bunker.aim) < 0.03 && Math.round(cb.hp) === Math.round(bunker.hp),
     cb ? { k: cb.k, yaw: cb.yaw, aim: cb.aim, hp: cb.hp } : 'missing',
   );
+}
+{ // multi-map verification
+  const expected: [MapId, number][] = [['garden', 5], ['kitchen', 6], ['desk', 4]];
+  for (const [id, count] of expected) {
+    const s = new Sim(1, id);
+    ok(`map ${id} has ${count} points`, POINTS.length === count && s.points.length === count, { pts: POINTS.length, simPts: s.points.length });
+    ok(`map ${id} points are dry`, POINTS.every((p) => !wet(p.x, p.z)), POINTS.filter((p) => wet(p.x, p.z)));
+    if (id === 'kitchen' || id === 'desk') {
+      s.armies[0].cash = 1000;
+      s.points[0].owner = 0;
+      const px = POINTS[0].x, pz = POINTS[0].z;
+      const r1 = s.placeBunker(0, px, pz, 0);
+      const r2 = s.placeBunker(0, px + 5.5, pz, 0);
+      const r3 = s.placeBunker(0, px - 5.5, pz, 0);
+      const r4 = s.placeBunker(0, px, pz + 5.5, 0);
+      ok(`map ${id} bunker placement near owned point`, r1 === '' && r2 === '' && r3 === '', [r1, r2, r3]);
+      ok(`map ${id} bunker respects BUNKER_MAX_SECTION = ${BUNKER_MAX_SECTION}`, r4.includes(String(BUNKER_MAX_SECTION)), r4);
+
+      const war = new Sim(1, id);
+      war.staff();
+      let nan = false;
+      for (let i = 0; i < 300; i++) {
+        war.step(1 / 30);
+        war.ev.length = 0;
+        for (const b of war.bodies.values()) if (!Number.isFinite(b.x + b.y + b.z + b.hp)) nan = true;
+      }
+      ok(`map ${id} 300-step bot war has no NaNs`, !nan);
+    }
+  }
+  setMap('garden');
 }
 process.exitCode = bad ? 1 : 0;
 // an ordinary player: buys a mix, sends everyone to the nearest open point, hits a third of their shots

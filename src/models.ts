@@ -52,6 +52,90 @@ const beetleA = legs([[1, 0.9, 0.7], [-1, 0, 0], [1, -0.9, -0.7]], 2.1, 0.8, 0.1
 const Y = '#ffc928', BK = '#2a1c12';
 const waspBody = join(P(ball(0.34, 14), BK, [0, 0, 0.15], [0, 0, 0], [0.95, 0.95, 1.2]), P(ball(0.28, 12), Y, [0, -0.02, 0.62]), P(ball(0.12, 8), '#4b1410', [0.19, 0.06, 0.74]), P(ball(0.12, 8), '#4b1410', [-0.19, 0.06, 0.74]), ...[0, 1, 2, 3].map((i) => P(ball(0.34 - i * 0.055, 12), i % 2 ? BK : Y, [0, -0.1 - i * 0.12, -0.35 - i * 0.26], [0, 0, 0], [1, 1, 0.75])), P(new T.ConeGeometry(0.06, 0.45, 6), BK, [0, -0.6, -1.4], [-HP - 0.4, 0, 0]), ...[-1, 1].flatMap((s) => [P(tube(0.02, 0.02, 0.6, 4), BK, [s * 0.2, -0.5, 0.15], [0.3, 0, s * 0.3]), P(tube(0.015, 0.02, 0.4, 4), BK, [s * 0.12, 0.3, 0.85], [0.7, 0, -s * 0.3])]));
 const wing = join(P(ball(0.5, 10), '#e8f6ff', [0.68, 0, -0.1], [0, 0.35, 0], [1.25, 0.03, 0.42]));
+// indoor insects: cockroach (replaces beetle), housefly (replaces wasp), crumbNest (replaces hill)
+const CH = '#4d2410', CL = '#6e3418', CD = '#2e1308', CA = '#a05828';
+const curve = (pts: V3[], r0: number, r1: number, c: string, n = 5) => join(...pts.slice(0, -1).map((p, i) => {
+  const a = new T.Vector3(...p), b = new T.Vector3(...pts[i + 1]), t0 = i / (pts.length - 1), t1 = (i + 1) / (pts.length - 1);
+  const m = a.clone().add(b).multiplyScalar(0.5), e = new T.Euler().setFromQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+  return P(new T.CylinderGeometry(r0 + (r1 - r0) * t1, r0 + (r1 - r0) * t0, a.distanceTo(b) * 1.06, n), c, [m.x, m.y, m.z], [e.x, e.y, e.z]);
+}));
+const roachBody = join(
+  P(ball(1.12, 12), CD, [0, 0.84, -0.25], [0, 0, 0], [1.02, 0.42, 1.38]),
+  P(ball(1.16, 14), CH, [0, 1.18, -0.58], [0, 0, 0], [1.04, 0.68, 1.44]),
+  P(ball(0.95, 12), CL, [0.34, 1.38, -0.62], [0.05, 0.08, -0.18], [0.76, 0.56, 1.56]),
+  P(ball(0.95, 12), CL, [-0.34, 1.38, -0.62], [0.05, -0.08, 0.18], [0.76, 0.56, 1.56]),
+  P(box(0.06, 0.08, 2.7), CD, [0, 1.94, -0.68], [0.04, 0, 0]),
+  P(tube(1.06, 1.12, 0.12, 10), CD, [0, 1.02, -1.15], [HP + 0.08, 0, 0], [0.98, 1, 0.48]),
+  P(tube(0.88, 0.96, 0.12, 10), CD, [0, 0.98, -1.62], [HP + 0.12, 0, 0], [0.98, 1, 0.46]),
+  P(ball(0.98, 12), CA, [0, 1.32, 1.02], [0.22, 0, 0], [1.08, 0.42, 0.78]),
+  P(ball(0.76, 10), CH, [0, 1.44, 0.96], [0.2, 0, 0], [1.04, 0.38, 0.72]),
+  P(ball(0.5, 10), CD, [0, 0.96, 1.72], [0.25, 0, 0], [0.92, 0.72, 0.64]),
+  P(ball(0.11, 6), '#0c0806', [0.34, 1.02, 1.96]), P(ball(0.11, 6), '#0c0806', [-0.34, 1.02, 1.96]),
+  ...[-1, 1].flatMap((s) => [
+    curve([[s * 0.24, 1.06, 1.96], [s * 0.56, 1.5, 2.55], [s * 0.86, 1.88, 3.15], [s * 1.12, 2.15, 3.65]], 0.045, 0.014, CA, 4),
+    P(new T.ConeGeometry(0.06, 0.36, 5), CA, [s * 0.16, 0.76, 2.08], [HP + 0.3, 0, s * 0.35]),
+    P(new T.ConeGeometry(0.08, 0.68, 5), CD, [s * 0.42, 0.92, -2.35], [-HP + 0.28, s * 0.38, 0]),
+  ]),
+);
+const roachSpines = (list: [number, number, number][]) => join(...list.map(([s, z, fan]) => join(
+  P(new T.ConeGeometry(0.055, 0.26, 4), CD, [s * 1.38, 0.88, z + fan * 0.58], [0, 0, -s * 0.95]),
+  P(new T.ConeGeometry(0.048, 0.22, 4), CD, [s * 1.66, 0.52, z + fan * 0.76], [0, 0, -s * 0.85]),
+)));
+const rA: [number, number, number][] = [[1, 0.9, 0.75], [-1, 0, 0], [1, -0.9, -0.75]], rB: [number, number, number][] = [[-1, 0.9, 0.75], [1, 0, 0], [-1, -0.9, -0.75]];
+const roachA = join(legs(rA, 2.1, 0.75, 0.11, CD), roachSpines(rA)), roachB = join(legs(rB, 2.1, 0.75, 0.11, CD), roachSpines(rB));
+const FM = '#1e262e', FB = '#2b3c46', FD = '#14191e', FE = '#b82820';
+const flyBody = join(
+  P(ball(0.38, 12), FM, [0, 0.05, 0.1], [0, 0, 0], [1.04, 1.0, 1.18]),
+  P(box(0.05, 0.08, 0.72), FD, [0.13, 0.4, 0.08]), P(box(0.05, 0.08, 0.72), FD, [-0.13, 0.4, 0.08]),
+  P(ball(0.46, 12), FB, [0, -0.18, -0.68], [-0.22, 0, 0], [1.08, 0.94, 1.24]),
+  P(tube(0.45, 0.43, 0.09, 12), FD, [0, -0.13, -0.52], [HP - 0.22, 0, 0], [1.04, 1, 0.92]),
+  P(tube(0.41, 0.36, 0.09, 12), FM, [0, -0.21, -0.82], [HP - 0.22, 0, 0], [1.02, 1, 0.9]),
+  P(ball(0.28, 10), FD, [0, -0.02, 0.58], [0, 0, 0], [1.06, 0.95, 0.9]),
+  P(ball(0.24, 12), FE, [0.19, 0.04, 0.7], [0, 0.25, 0], [0.85, 1.08, 0.98]),
+  P(ball(0.24, 12), FE, [-0.19, 0.04, 0.7], [0, -0.25, 0], [0.85, 1.08, 0.98]),
+  P(tube(0.05, 0.09, 0.28, 6), FD, [0, -0.28, 0.74], [0.55, 0, 0]),
+  ...[-1, 1].flatMap((s) => [
+    P(tube(0.02, 0.024, 0.18, 4), FD, [s * 0.07, 0.14, 0.88], [0.9, 0, -s * 0.3]),
+    P(tube(0.028, 0.024, 0.34, 4), FD, [s * 0.22, -0.34, 0.28], [0.35, 0, s * 0.35]),
+    P(tube(0.028, 0.024, 0.34, 4), FD, [s * 0.24, -0.36, 0.02], [0, 0, s * 0.42]),
+    P(tube(0.028, 0.024, 0.36, 4), FD, [s * 0.22, -0.35, -0.26], [-0.45, 0, s * 0.38]),
+  ]),
+);
+const flyWing = join(
+  P(ball(0.5, 10), '#d9eaf5', [0.66, 0, -0.14], [0, 0.28, 0], [1.3, 0.025, 0.54]),
+  P(box(1.12, 0.024, 0.045), '#5f717f', [0.56, 0.015, 0.06], [0, 0.2, 0]),
+  P(box(0.86, 0.02, 0.03), '#6e8292', [0.68, 0.014, -0.12], [0, 0.42, 0]),
+  P(box(0.62, 0.02, 0.028), '#6e8292', [0.56, 0.014, -0.22], [0, 0.08, 0]),
+);
+function crumbNest() {
+  const r = rng(17), g = [
+    P(new T.CylinderGeometry(1.58, 5.15, 3.85, 18, 3), '#b88240', [0, 1.62, 0]),
+    P(tube(1.62, 1.88, 0.52, 14), '#8f5522', [0, 3.56, 0]),
+    P(tube(1.12, 1.12, 0.14, 14), '#170b06', [0, 3.82, 0]),
+    // dark side tunnel entrance framed by toasted biscuit chunks
+    P(tube(1.05, 1.05, 0.72, 12), '#170b06', [0, 0.85, 3.65], [HP, 0, 0]),
+    P(slab(2.4, 0.58, 1.25, 0.12), '#d6a056', [0, 2.02, 3.6], [0.12, 0.06, -0.05]),
+    P(slab(0.85, 1.8, 1.35, 0.12), '#c4863c', [-1.25, 1.05, 3.45], [0, -0.25, 0.1]),
+    P(slab(0.85, 1.75, 1.3, 0.12), '#c98d44', [1.22, 1.0, 3.42], [0, 0.28, -0.12]),
+  ];
+  const cc = ['#d69c4e', '#b57430', '#e6b868', '#8e5422'];
+  for (let i = 0; i < 40; i++) {
+    const a = r() * 6.28, t = r(), d = 5.0 - t * 3.15, x = Math.sin(a) * d, z = Math.cos(a) * d;
+    if (z > 2.4 && Math.abs(x) < 1.35 && t < 0.48) continue;
+    g.push(P(new T.IcosahedronGeometry(0.28 + r() * 0.42, 0), cc[i % 4], [x, t * 3.25 + 0.05, z], [r() * 3, r() * 3, r() * 3], [1 + r() * 0.35, 0.8 + r() * 0.3, 1]));
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * 6.28 + 0.4, d = 3.1 + r() * 1.65, x = Math.sin(a) * d, z = Math.cos(a) * d;
+    if (z > 2.6 && Math.abs(x) < 1.6) continue;
+    g.push(P(slab(1.1 + r() * 0.65, 0.34, 0.95 + r() * 0.55, 0.08), i % 2 ? '#d9a458' : '#c2853e', [x, 0.35 + r() * 1.75, z], [r() * 0.7 - 0.35, r() * 6.28, r() * 0.6 - 0.3]));
+  }
+  const sc = ['#fffdf6', '#f2ebd8', '#e6eef5'];
+  for (let i = 0; i < 16; i++) {
+    const a = r() * 6.28, d = 3.3 + r() * 1.9, x = Math.sin(a) * d, z = Math.cos(a) * d;
+    g.push(P(box(0.24 + r() * 0.16, 0.2 + r() * 0.14, 0.24 + r() * 0.16), sc[i % 3], [x, 0.12 + (d < 4.2 ? 0.5 : 0), z], [r() * 2, r() * 2, r() * 2]));
+  }
+  return join(...g);
+}
 function hill() { const r = rng(5), g = [P(new T.CylinderGeometry(1.5, 5.3, 4.2, 22, 4), '#9a6238', [0, 1.5, 0]), P(tube(1.5, 1.7, 0.5, 16), '#7c4a29', [0, 3.6, 0]), P(tube(1.05, 1.05, 0.12, 16), '#1d0f0a', [0, 3.85, 0])]; for (let i = 0; i < 46; i++) { const a = r() * 6.28, t = r(), d = 5.2 - t * 3.4; g.push(P(new T.IcosahedronGeometry(0.25 + r() * 0.4, 0), ['#b5794a', '#8a5530', '#c98f5c'][i % 3], [Math.sin(a) * d, t * 3.2 - 0.1, Math.cos(a) * d], [r() * 3, r() * 3, 0])); } return join(...g); }
 
 function bunkerBase() {
@@ -141,6 +225,7 @@ function bunkerGun() {
 export const rigs: Record<string, T.BufferGeometry[]> = {
   soldier: [torso(false), rifle, leg, leg], hero: [torso(true), rifle, leg, leg], bazooka: [bazooka], flamer: [flamer], mortar: [mortar], tank: [tankHull(), turret], heli: [heliBody, rotor, tailRotor], bunker: [bunkerBase(), bunkerGun()],
   ant: [antBody, antA, antB], beetle: [beetleBody, beetleA, beetleB], wasp: [waspBody, wing, wing], hill: [hill()],
+  cockroach: [roachBody, roachA, roachB], fly: [flyBody, flyWing, flyWing], crumbNest: [crumbNest()],
 };
 
 // ---- the garden. Each is drawn at scale 1 and stretched by its prop
@@ -158,8 +243,191 @@ function can() { const g = [P(tube(3, 3, 7.8, 32), '#d8dde0', [0, 3.9, 0]), P(tu
 function block() { const g = [P(slab(3.6, 3.6, 3.6, 0.22), '#e9bd7c', [0, 1.8, 0])], c = ['#e5483d', '#3a7de0', '#f3b52f', '#4aa653']; for (let i = 0; i < 4; i++) { const a = i * HP, q = new T.Vector3(0, 0, 1.79).applyAxisAngle(new T.Vector3(0, 1, 0), a); for (const s of [-1, 1]) { g.push(P(box(2.9, 0.26, 0.1), c[i], [q.x, 1.8 + s * 1.3, q.z], [0, a, 0])); const e = new T.Vector3(s * 1.32, 1.8, 1.79).applyAxisAngle(new T.Vector3(0, 1, 0), a); g.push(P(box(0.26, 2.86, 0.1), c[i], [e.x, e.y, e.z], [0, a, 0])); }
   const strokes: [number, number, number, number, number][] = [[[-0.42, 0, 0.24, 1.7, -0.3], [0.42, 0, 0.24, 1.7, 0.3], [0, -0.2, 0.8, 0.22, 0]], [[-0.4, 0, 0.26, 1.6, 0], [0.1, 0.68, 0.8, 0.24, 0], [0.1, 0, 0.7, 0.24, 0], [0.1, -0.68, 0.8, 0.24, 0], [0.5, 0.35, 0.24, 0.6, 0], [0.5, -0.35, 0.24, 0.6, 0]], [[-0.45, 0, 0.26, 1.5, 0], [0.1, 0.68, 0.9, 0.26, 0], [0.1, -0.68, 0.9, 0.26, 0]], [[-0.45, 0, 0.26, 1.6, 0], [0, 0.68, 1, 0.26, 0], [0, 0, 0.8, 0.24, 0]]][i] as any; for (const [x, y, w, h, t] of strokes) { const e = new T.Vector3(x, 1.8 + y, 1.8).applyAxisAngle(new T.Vector3(0, 1, 0), a); g.push(P(box(w, h, 0.12), c[(i + 1) % 4], [e.x, e.y, e.z], new T.Euler().setFromQuaternion(new T.Quaternion().setFromEuler(new T.Euler(0, a, 0)).multiply(new T.Quaternion().setFromEuler(new T.Euler(0, 0, t)))).toArray().slice(0, 3) as V3)); } } return join(...g); }
 function pencil() { return join(P(tube(0.62, 0.62, 10, 6), '#f5b428', [0, 4.6, 0]), P(tube(0.66, 0.66, 0.9, 12), '#c9ced2', [0, 10, 0]), P(tube(0.62, 0.62, 1.2, 12), '#f08a96', [0, 11, 0]), P(ball(0.62, 12), '#f08a96', [0, 11.6, 0], [0, 0, 0], [1, 0.5, 1]), P(new T.ConeGeometry(1.4, 0.7, 14), '#8a5d38', [0, 0.2, 0])); }
-export const props: Record<string, T.BufferGeometry> = { fern: fern(), daisy: daisy(), mushroom: mushroom(), rock: rock(), can: can(), block: block(), pencil: pencil() };
-export const PROP_H: Record<string, number> = { fern: 11, mushroom: 5.2, rock: 3, can: 8, block: 3.6, daisy: 12, pencil: 13 };
+// ---- kitchen table & computer desk props
+function mug() {
+  return join(
+    P(tube(2.2, 2.08, 0.28, 20), '#dfd5c3', [0, 0.14, 0]),
+    P(tube(2.4, 2.32, 5.47, 22), '#f4ede0', [0, 3.015, 0]),
+    P(tube(2.43, 2.41, 0.62, 22), '#3d7b8c', [0, 3.2, 0]),
+    P(tube(2.42, 2.4, 0.2, 22), '#d99a36', [0, 2.66, 0]),
+    P(new T.TorusGeometry(2.16, 0.24, 8, 22), '#f4ede0', [0, 5.96, 0], [HP, 0, 0]),
+    P(tube(2.08, 2.08, 0.14, 20), '#3b2113', [0, 5.84, 0]),
+    P(tube(1.62, 1.62, 0.06, 18), '#6b4024', [0.16, 5.92, -0.1]),
+    P(new T.TorusGeometry(1.52, 0.29, 8, 16, Math.PI * 1.04), '#f4ede0', [2.26, 3.2, 0], [0, 0, -HP * 1.02]),
+  );
+}
+function cereal() {
+  const g: T.BufferGeometry[] = [
+    P(slab(5.2, 10.2, 2.2, 0.12), '#f5bd2a', [0, 5.1, 0]),
+    P(slab(4.95, 0.34, 0.42, 0.05), '#e3a818', [0, 10.33, 0]),
+    P(box(5.04, 2.05, 2.26), '#d93126', [0, 8.2, 0]),
+    P(box(5.08, 0.26, 2.28), '#f27c1e', [0, 7.04, 0]),
+    P(box(5.04, 0.56, 2.26), '#fff4dc', [0, 1.4, 0]),
+    P(box(0.08, 4.1, 1.32), '#fff7e6', [2.62, 4.4, 0]),
+    P(box(0.09, 0.48, 1.34), '#2c2620', [2.62, 6.22, 0]),
+  ];
+  for (const s of [-1, 1]) {
+    g.push(
+      P(box(3.4, 0.52, 0.08), '#fff8e8', [0, 8.5, s * 1.15]),
+      P(box(2.55, 0.34, 0.08), '#ffe27a', [0, 7.82, s * 1.15]),
+      P(tube(1.55, 1.55, 0.06, 16), '#fff8e8', [0, 4.35, s * 1.11], [HP, 0, 0]),
+      P(new T.SphereGeometry(1.06, 14, 6, 0, 6.3, HP, HP), '#2c64b5', [0, 4.2, s * 1.15], [0, 0, 0], [1, 0.72, 0.22]),
+      P(ball(0.24, 7), '#f5a623', [-0.46, 4.42, s * 1.19]), P(ball(0.22, 7), '#e66322', [0.02, 4.5, s * 1.19]), P(ball(0.23, 7), '#62a838', [0.46, 4.38, s * 1.19]),
+    );
+  }
+  return join(...g);
+}
+function plate() {
+  const g: T.BufferGeometry[] = [];
+  for (let i = 0; i < 3; i++) {
+    const y = i * 0.86, ox = i === 1 ? 0.12 : i === 2 ? -0.08 : 0, oz = i === 1 ? -0.08 : i === 2 ? 0.1 : 0;
+    g.push(
+      P(tube(2.05, 1.85, 0.28, 22), '#e5e0d6', [ox, y + 0.14, oz]),
+      P(tube(3.2, 2.02, 0.56, 22), '#f5f2eb', [ox, y + 0.54, oz]),
+      P(new T.TorusGeometry(3.04, 0.09, 6, 22), '#2756a8', [ox, y + 0.8, oz], [HP, 0, 0]),
+      P(new T.TorusGeometry(2.14, 0.06, 6, 22), '#3b6ec2', [ox, y + 0.84, oz], [HP, 0, 0]),
+    );
+  }
+  return join(...g);
+}
+function shaker() {
+  const g: T.BufferGeometry[] = [
+    P(tube(1.48, 1.52, 0.55, 10), '#b7d6e0', [0, 0.275, 0]),
+    P(tube(1.44, 1.48, 2.55, 10), '#f5f4f0', [0, 1.825, 0]),
+    P(tube(1.36, 1.44, 0.9, 10), '#c9e2e8', [0, 3.55, 0]),
+    P(tube(1.18, 1.34, 0.48, 14), '#9fa8ae', [0, 4.24, 0]),
+    P(new T.TorusGeometry(1.22, 0.09, 6, 16), '#d2dae0', [0, 4.44, 0], [HP, 0, 0]),
+    P(new T.SphereGeometry(1.16, 16, 8, 0, 6.3, 0, HP), '#c5ccd2', [0, 4.44, 0], [0, 0, 0], [1, 0.83, 1]),
+    P(tube(0.11, 0.11, 0.08, 6), '#24292e', [0, 5.39, 0]),
+  ];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * 6.28;
+    g.push(P(tube(0.095, 0.095, 0.08, 6), '#24292e', [Math.sin(a) * 0.48, 5.29, Math.cos(a) * 0.48], [Math.cos(a) * 0.36, 0, -Math.sin(a) * 0.36]));
+  }
+  return join(...g);
+}
+function bottle() {
+  return join(
+    P(tube(1.95, 2.05, 5.4, 16), '#cc241d', [0, 2.7, 0], [0, 0, 0], [1.08, 1, 0.84]),
+    P(new T.SphereGeometry(1.95, 16, 8, 0, 6.3, 0, HP), '#cc241d', [0, 5.4, 0], [0, 0, 0], [1.08, 0.72, 0.84]),
+    P(tube(0.76, 1.15, 1.0, 14), '#cc241d', [0, 7.1, 0]),
+    P(tube(2.04, 2.08, 2.8, 16), '#f6efe0', [0, 3.15, 0], [0, 0, 0], [1.09, 1, 0.85]),
+    P(tube(2.07, 2.09, 0.24, 16), '#2c7d3f', [0, 4.44, 0], [0, 0, 0], [1.09, 1, 0.85]),
+    P(tube(2.09, 2.11, 0.24, 16), '#2c7d3f', [0, 1.86, 0], [0, 0, 0], [1.09, 1, 0.85]),
+    P(ball(0.68, 10), '#d42c22', [0, 3.15, 1.72], [0, 0, 0], [1, 1, 0.16]),
+    P(ball(0.68, 10), '#d42c22', [0, 3.15, -1.72], [0, 0, 0], [1, 1, 0.16]),
+    P(tube(0.84, 0.88, 0.92, 14), '#f2f1ed', [0, 8.05, 0]),
+    P(tube(0.54, 0.72, 0.68, 12), '#d9d8d2', [0, 8.85, 0]),
+    P(slab(0.32, 0.26, 0.42, 0.04), '#f2f1ed', [0, 8.62, -0.78]),
+    P(tube(0.2, 0.28, 0.12, 8), '#b81d17', [0, 9.16, 0]),
+  );
+}
+function crumb() {
+  const r = rng(29), g = [
+    P(slab(2.65, 1.55, 1.9, 0.2), '#e3bc78', [-0.45, 1.08, -0.2], [0.18, 0.25, -0.2]),
+    P(slab(2.72, 1.62, 0.46, 0.14), '#9e5d28', [-0.62, 1.28, -1.04], [0.18, 0.25, -0.2]),
+    P(slab(2.55, 2.1, 0.4, 0.08), '#d9a959', [0.85, 1.38, 0.55], [-0.28, -0.45, 0.24]),
+    P(new T.IcosahedronGeometry(1.12, 0), '#c78c46', [-1.25, 0.82, 1.05], [0.4, 1.1, 0.2], [1.15, 0.72, 0.98]),
+    P(slab(0.85, 0.52, 0.72, 0.08), '#eab868', [0.25, 2.34, -0.45], [0.35, 0.7, -0.25]),
+  ];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * 6.28 + 0.3, d = 1.65 + r() * 0.85;
+    g.push(P(new T.IcosahedronGeometry(0.32 + r() * 0.24, 0), ['#eab868', '#bd7c35', '#915422'][i % 3], [Math.sin(a) * d, 0.42 + r() * 0.18, Math.cos(a) * d], [r() * 3, r() * 3, r() * 3]));
+  }
+  for (const [dx, dy] of [[-0.5, 0.4], [0.4, 0.4], [-0.45, -0.4], [0.45, -0.4]]) {
+    g.push(P(ball(0.08, 5), '#9e6828', [0.85 + dx * 0.9, 1.38 + dy, 0.76], [0, 0, 0], [1, 1, 0.4]));
+  }
+  return join(...g);
+}
+function hardcover(w: number, h: number, d: number, cov: string, y: number, yaw: number, ox: number, oz: number, ribbon = false) {
+  const ct = 0.14, bt = h - ct * 2, g = join(
+    P(slab(w - 0.18, bt, d - 0.24, 0.03), '#f0e6cc', [0.06, h / 2, 0]),
+    P(box(w - 0.14, 0.05, d - 0.2), '#d5c7a3', [0.06, h * 0.36, 0]),
+    P(box(w - 0.14, 0.05, d - 0.2), '#d5c7a3', [0.06, h * 0.64, 0]),
+    P(slab(w, ct, d, 0.03), cov, [0, ct / 2, 0]),
+    P(slab(w, ct, d, 0.03), cov, [0, h - ct / 2, 0]),
+    P(slab(0.28, h, d, 0.05), cov, [-w / 2 + 0.14, h / 2, 0]),
+    P(box(0.06, h - 0.12, d * 0.78), '#d4a642', [-w / 2 - 0.01, h / 2, 0]),
+    P(box(w * 0.52, 0.05, d * 0.38), '#d4a642', [0.1, h + 0.01, 0]),
+    ...(ribbon ? [P(box(0.95, 0.06, 0.32), '#c9382f', [w / 2 - 0.25, h * 0.52, 0.28]), P(box(0.08, 0.62, 0.32), '#c9382f', [w / 2 - 0.02, h * 0.28, 0.28], [0, 0, 0.18])] : []),
+  );
+  g.rotateY(yaw); g.translate(ox, y, oz); return g;
+}
+function book() {
+  return join(
+    hardcover(5.4, 1.38, 4.0, '#1f3354', 0, 0.08, 0, 0),
+    hardcover(4.9, 1.36, 3.65, '#6b222e', 1.38, -0.18, 0.22, -0.16),
+    hardcover(4.5, 1.46, 3.4, '#244c34', 2.74, 0.22, -0.18, 0.18, true),
+  );
+}
+function keycap() {
+  return join(
+    P(slab(4.45, 0.36, 4.45, 0.06), '#2a3038', [0, 0.18, 0]),
+    P(new T.CylinderGeometry(2.26, 3.1, 1.98, 4), '#dcd3c0', [0, 1.32, 0], [0, Math.PI / 4, 0]),
+    P(slab(3.04, 0.22, 3.04, 0.08), '#e6decc', [0, 2.26, -0.02], [0.06, 0, 0]),
+    P(box(1.9, 0.08, 0.42), '#d85c36', [0, 2.36, -0.58], [0.06, 0, 0]),
+    P(box(1.15, 0.08, 0.28), '#2c323b', [-0.36, 2.39, 0.32], [0.06, 0, 0]),
+    P(box(0.58, 0.08, 0.28), '#2c323b', [0.68, 2.39, 0.32], [0.06, 0, 0]),
+  );
+}
+function soda() {
+  return join(
+    P(tube(1.82, 1.56, 0.55, 20), '#c4ccd2', [0, 0.275, 0]),
+    P(tube(1.84, 1.84, 5.9, 22), '#1a1f24', [0, 3.5, 0]),
+    P(tube(1.87, 1.87, 0.92, 22), '#14d6c4', [0, 5.35, 0]),
+    P(tube(1.87, 1.87, 0.38, 22), '#14d6c4', [0, 1.55, 0]),
+    P(box(0.62, 3.1, 3.74), '#14d6c4', [0, 3.48, 0], [0, 0, 0.3]),
+    P(box(0.28, 2.6, 3.78), '#9ef5ec', [0, 3.52, 0], [0, 0, 0.3]),
+    P(tube(1.56, 1.84, 0.55, 22), '#b8c2c9', [0, 6.725, 0]),
+    P(new T.TorusGeometry(1.52, 0.14, 7, 22), '#e1e6ea', [0, 7.08, 0], [HP, 0, 0]),
+    P(tube(1.42, 1.42, 0.08, 20), '#8e98a0', [0, 7.0, 0]),
+    P(tube(0.36, 0.36, 0.06, 10), '#1a1f24', [0, 7.05, 0.62], [0, 0, 0], [1.2, 1, 0.85]),
+    P(slab(0.48, 0.08, 0.88, 0.02), '#dde3e8', [0, 7.22, -0.04], [-0.28, 0, 0]),
+  );
+}
+function speaker() {
+  return join(
+    P(slab(1.1, 0.28, 3.4, 0.05), '#121518', [-1.45, 0.14, 0]),
+    P(slab(1.1, 0.28, 3.4, 0.05), '#121518', [1.45, 0.14, 0]),
+    P(slab(4.4, 8.72, 4.0, 0.22), '#1f2429', [0, 4.64, 0]),
+    P(slab(3.96, 8.12, 0.22, 0.08), '#2a3038', [0, 4.64, 1.98]),
+    // lower woofer
+    P(new T.TorusGeometry(1.38, 0.13, 8, 22), '#9aa3ab', [0, 3.05, 2.08]),
+    P(new T.TorusGeometry(1.22, 0.11, 7, 20), '#14171b', [0, 3.05, 2.1]),
+    P(tube(1.18, 0.52, 0.22, 20), '#242930', [0, 3.05, 2.02], [HP, 0, 0]),
+    P(ball(0.48, 12), '#3c444e', [0, 3.05, 2.08], [0, 0, 0], [1, 1, 0.52]),
+    // upper tweeter
+    P(new T.TorusGeometry(0.84, 0.1, 7, 18), '#9aa3ab', [0, 6.38, 2.08]),
+    P(new T.TorusGeometry(0.72, 0.08, 6, 18), '#14171b', [0, 6.38, 2.1]),
+    P(ball(0.38, 12), '#3f4852', [0, 6.38, 2.08], [0, 0, 0], [1, 1, 0.48]),
+    // bass port, power LED, rear panel
+    P(new T.TorusGeometry(0.38, 0.06, 6, 14), '#8a939c', [-0.92, 1.04, 2.08]),
+    P(tube(0.34, 0.34, 0.08, 14), '#0c0e10', [-0.92, 1.04, 2.08], [HP, 0, 0]),
+    P(ball(0.15, 8), '#42ff70', [1.26, 1.04, 2.14]),
+    P(box(2.1, 1.7, 0.12), '#2c323a', [0, 2.4, -2.02]),
+    P(tube(0.16, 0.16, 0.22, 8), '#cc332b', [-0.45, 2.2, -2.14], [HP, 0, 0]),
+    P(tube(0.16, 0.16, 0.22, 8), '#d4a642', [0.45, 2.2, -2.14], [HP, 0, 0]),
+  );
+}
+function sticky() {
+  return join(
+    P(slab(4.24, 0.14, 4.24, 0.02), '#b89c72', [0, 0.07, 0]),
+    P(slab(4.2, 1.94, 4.2, 0.04), '#f7dd48', [0, 1.11, 0]),
+    P(box(4.24, 0.08, 4.24), '#e0c228', [0, 0.52, 0]),
+    P(box(4.24, 0.08, 4.24), '#e0c228', [0, 1.04, 0]),
+    P(box(4.24, 0.08, 4.24), '#e0c228', [0, 1.56, 0]),
+    // top sheet with curled-up front-right corner & faint scribble lines
+    P(box(4.16, 0.04, 4.16), '#ffe95c', [0, 2.09, 0]),
+    P(box(2.55, 0.05, 0.16), '#3d5478', [-0.45, 2.12, -0.95]),
+    P(box(2.1, 0.05, 0.14), '#3d5478', [-0.68, 2.12, -0.25]),
+    P(box(1.55, 0.05, 0.14), '#3d5478', [-0.95, 2.12, 0.42]),
+    P(box(1.45, 0.04, 0.85), '#ffec66', [1.18, 2.18, 1.32], [-0.14, -0.78, 0.08]),
+    P(box(1.18, 0.04, 0.58), '#fff078', [1.46, 2.34, 1.58], [-0.34, -0.78, 0.16]),
+    P(box(0.84, 0.04, 0.36), '#ebd03a', [1.62, 2.48, 1.72], [-0.52, -0.78, 0.22]),
+  );
+}
+export const props: Record<string, T.BufferGeometry> = { fern: fern(), daisy: daisy(), mushroom: mushroom(), rock: rock(), can: can(), block: block(), pencil: pencil(), mug: mug(), cereal: cereal(), plate: plate(), shaker: shaker(), bottle: bottle(), crumb: crumb(), book: book(), keycap: keycap(), soda: soda(), speaker: speaker(), sticky: sticky() };
+export const PROP_H: Record<string, number> = { fern: 11, mushroom: 5.2, rock: 3, can: 8, block: 3.6, daisy: 12, pencil: 13, mug: 6.2, cereal: 10.5, plate: 2.6, shaker: 5.4, bottle: 9.2, crumb: 2.8, book: 4.2, keycap: 2.4, soda: 7.4, speaker: 9.0, sticky: 2.6 };
 export function tuft(blades: number, h: number, w: number, spread: number, seed: number) { const r = rng(seed), pos: number[] = [], col: number[] = [], nor: number[] = []; for (let i = 0; i < blades; i++) { const a = r() * 6.28, d = r() * spread, x = Math.sin(a) * d, z = Math.cos(a) * d, hh = h * (0.6 + r() * 0.5), l = 0.25 + r() * 0.5, f = r() * 6.28, fx = Math.sin(f), fz = Math.cos(f), ww = w * (0.7 + r() * 0.5); const at = (t: number, s: number) => [x + fx * l * hh * t * t * 0.7 + fz * s * ww * (1 - t * 0.6), hh * (t - 0.12 * t * t), z + fz * l * hh * t * t * 0.7 - fx * s * ww * (1 - t * 0.6)]; const v = [at(0, -1), at(0, 1), at(0.55, -1), at(0.55, -1), at(0, 1), at(0.55, 1), at(0.55, -1), at(0.55, 1), at(1, 0)], t = [0, 0, 0.55, 0.55, 0, 0.55, 0.55, 0.55, 1]; v.forEach((q, k) => { pos.push(...q); const c = 0.62 + t[k] * 0.55; col.push(c, c, c * (1 - t[k] * 0.15)); nor.push(fx * 0.25, 1, fz * 0.25); }); } const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new T.Float32BufferAttribute(col, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); return g; }
 /** A base: a fort of toy bricks with a gun on top, open toward the jungle. */
 export function fort() { const g: T.BufferGeometry[] = [P(tube(13, 13.6, 0.4, 40), '#cdb98b', [0, -0.1, 0]), P(tube(4, 4, 0.1, 28), '#8f8f8f', [0, 0.14, 8]), P(new T.TorusGeometry(3.2, 0.14, 6, 28), A, [0, 0.2, 8], [HP, 0, 0]), P(box(0.5, 0.06, 2.6), A, [-0.8, 0.2, 8]), P(box(0.5, 0.06, 2.6), A, [0.8, 0.2, 8]), P(box(1.6, 0.06, 0.5), A, [0, 0.2, 8])]; for (let i = 0; i < 15; i++) { const a = -HP - 1.35 + (i / 14) * 2.7, x = Math.sin(a) * 12.4, z = Math.cos(a) * 12.4; for (let j = 0; j < 2 + (i % 2); j++) { g.push(P(slab(2.5, 1.2, 1.3, 0.08), [A, B, D][(i + j) % 3], [x, 0.7 + j * 1.2, z], [0, a, 0])); if (j === 1 + (i % 2)) for (const s of [-0.6, 0.6]) g.push(P(tube(0.32, 0.32, 0.24, 10), B, [x + Math.cos(a) * s, 1.4 + j * 1.2, z - Math.sin(a) * s])); } } g.push(P(slab(4, 3, 4, 0.2), B, [-9, 1.5, 0]), P(slab(4.6, 0.6, 4.6, 0.12), A, [-9, 3.3, 0]), P(ball(1.1, 14), D, [-9, 3.9, 0]), P(tube(0.14, 0.14, 2.4, 8), X, [-7.8, 4.2, 0.4], [0, 0, -HP]), P(tube(0.14, 0.14, 2.4, 8), X, [-7.8, 4.2, -0.4], [0, 0, -HP])); return join(...g); }

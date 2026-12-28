@@ -1,5 +1,5 @@
 import { K, DEFS, RECRUITS, SUPPLY, SUPPLY_CAP, START_CASH, INCOME, INCOME_POINT, TICKETS, CONTROL_TIME, RESPAWN, CAP_R, WEAPONS, NADE_CD, LEVELS, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC, BUNKER_CONTROL_R, BUNKER_MAX_SECTION } from './defs';
-import { BASES, POINTS, HILLS, ground, collide, sees, cast, near, wet, EDGE } from './map';
+import { BASES, POINTS, HILLS, currentMap, setMap, ground, collide, sees, cast, near, wet, EDGE, type MapId } from './map';
 
 export interface Order { t: 'go' | 'follow'; x: number; z: number; h: number }
 export interface Body {
@@ -18,9 +18,16 @@ export const flies = (k: K) => k === K.Heli || k === K.Wasp;
 
 /** Every rule of the war, with no graphics. One browser runs it; the others are told the result. */
 export class Sim {
-  t = 0; bodies = new Map<number, Body>(); points: Point[] = POINTS.map(() => ({ v: 0, owner: -1, hot: 0 })); armies: Army[] = [0, 1].map(() => ({ cash: START_CASH, tickets: TICKETS, queue: [], hold: 0 }));
-  ev: Ev[] = []; shells: Shell[] = []; winner = -1; total = false; private ids = 1; private slots = 0; private hillT = HILLS.map(() => 0); private swarmT = 55; private swarms = 0; private bot = [0, 1].map(() => ({ buy: 0, ord: 2, n: 0, bunker: 16 })); private snapN = 0;
-  constructor(public level = 1) { HILLS.forEach((_, i) => this.addHill(i)); for (const t of [0, 1]) for (let i = 0; i < 4; i++) this.spawn(K.Rifle, t, BASES[t].x + (t ? -8 : 8), (i - 1.5) * 3); }
+  t = 0; mapId: MapId; bodies = new Map<number, Body>(); points: Point[]; armies: Army[] = [0, 1].map(() => ({ cash: START_CASH, tickets: TICKETS, queue: [], hold: 0 }));
+  ev: Ev[] = []; shells: Shell[] = []; winner = -1; total = false; private ids = 1; private slots = 0; private hillT: number[]; private swarmT = 55; private swarms = 0; private bot = [0, 1].map(() => ({ buy: 0, ord: 2, n: 0, bunker: 16 })); private snapN = 0;
+  constructor(public level = 1, mapId?: MapId) {
+    if (mapId && mapId !== currentMap.id) setMap(mapId);
+    this.mapId = currentMap.id;
+    this.points = POINTS.map(() => ({ v: 0, owner: -1, hot: 0 }));
+    this.hillT = HILLS.map(() => 0);
+    HILLS.forEach((_, i) => this.addHill(i));
+    for (const t of [0, 1]) for (let i = 0; i < 4; i++) this.spawn(K.Rifle, t, BASES[t].x + (t ? -8 : 8), (i - 1.5) * 3);
+  }
   get list() { return [...this.bodies.values()]; }
   heroes(team = -1) { const o: Body[] = []; for (const b of this.bodies.values()) if (b.hero && (team < 0 || b.team === team)) o.push(b); return o; }
   byPid(pid: string) { for (const b of this.bodies.values()) if (b.hero?.pid === pid) return b; return undefined; }
@@ -173,7 +180,7 @@ export class Sim {
     for (const b of this.list) if (b.k === K.Hill && b.cd < 0) { b.cd = 3.6; if (ants >= cap) continue; let mine = 0; for (const q of this.bodies.values()) if (q.home === b.home && q.k !== K.Hill && q.ord.h === 0) mine++; if (mine < 6) { this.bug(rnd() < 0.2 ? K.Wasp : K.Ant, b.home); ants++; } else if (hard < 2 && this.t > 40 && rnd() < 0.25) { this.bug(K.Beetle, b.home); hard++; } }
     if ((this.swarmT -= dt) > 0) return; this.swarmT = 62; this.swarms++; const alive = this.list.filter((b) => b.k === K.Hill); if (!alive.length) return;
     // the colony marches on whoever holds the most ground, so a losing army gets room to breathe
-    const lead = this.owned(0) === this.owned(1) ? (rnd() < 0.5 ? 0 : 1) : this.owned(0) > this.owned(1) ? 0 : 1, opts = POINTS.map((_, i) => i).filter((i) => this.points[i].owner === lead), i = opts.length ? opts[(rnd() * opts.length) | 0] : 2, P = POINTS[i], hill = alive.sort((a, b) => hyp(a.x - P.x, a.z - P.z) - hyp(b.x - P.x, b.z - P.z))[0];
+    const lead = this.owned(0) === this.owned(1) ? (rnd() < 0.5 ? 0 : 1) : this.owned(0) > this.owned(1) ? 0 : 1, opts = POINTS.map((_, i) => i).filter((i) => this.points[i].owner === lead), i = opts.length ? opts[(rnd() * opts.length) | 0] : Math.min(2, POINTS.length - 1), P = POINTS[i], hill = alive.sort((a, b) => hyp(a.x - P.x, a.z - P.z) - hyp(b.x - P.x, b.z - P.z))[0];
     const n = Math.min(16, 7 + this.swarms * 2); for (let j = 0; j < n + 2; j++) { const u = this.bug(j < n ? K.Ant : K.Wasp, hill.home); u.ord = { t: 'go', x: P.x, z: P.z, h: 1 }; } for (let j = 0; j < Math.min(3, 1 + (this.swarms >> 1)); j++) this.bug(K.Beetle, hill.home).ord = { t: 'go', x: P.x, z: P.z, h: 1 }; this.ev.push(['m', 'swarm', i, lead]);
   }
   private bug(k: K, home: number) { const a = rnd() * 6.28, h = HILLS[home], b = this.make(k, 2, h.x + Math.sin(a) * 5, h.z + Math.cos(a) * 5); b.home = home; return b; }
@@ -282,10 +289,14 @@ export class Sim {
   // ---- sending the war to other browsers
   snapshot(ev: Ev[]) {
     const r = Math.round, b: number[] = [], h: unknown[] = []; for (const q of this.bodies.values()) { b.push(q.id, q.k, q.team, r(q.x * 10), r(q.z * 10), r(q.alt * 10), r(q.yaw * 50), r(q.aim * 50), r(q.hp), (q.moving ? 1 : 0) | (q.dead ? 2 : 0) | (q.ord.t === 'follow' ? 4 : 0) | (q.driver ? 8 : 0)); if (q.hero) { const x = q.hero; h.push([q.id, x.pid, x.name, x.bot ? 1 : 0, r(q.y * 10), r(x.pitch * 50), x.w, r(Math.max(0, x.down) * 10), x.safe > 0 ? 1 : 0, r(Math.max(0, x.nade) * 10), x.ride, x.sp, x.kills, x.deaths, x.bugs, x.caps]); } }
-    return { t: 's', n: ++this.snapN, c: r(this.t * 10), b, h, p: this.points.flatMap((p) => [r(p.v * 100), p.owner, p.hot > 0 ? 1 : 0]), a: this.armies.map((a) => [r(a.cash), r(a.tickets * 10), r(a.hold * 10), a.queue.map((q) => [q.i, r(q.t * 10)])]), w: this.winner, tc: this.total ? 1 : 0, l: this.level, e: ev.map((e) => e.map((v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 20) / 20 : v))) };
+    return { t: 's', n: ++this.snapN, c: r(this.t * 10), m: this.mapId, b, h, p: this.points.flatMap((p) => [r(p.v * 100), p.owner, p.hot > 0 ? 1 : 0]), a: this.armies.map((a) => [r(a.cash), r(a.tickets * 10), r(a.hold * 10), a.queue.map((q) => [q.i, r(q.t * 10)])]), w: this.winner, tc: this.total ? 1 : 0, l: this.level, e: ev.map((e) => e.map((v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 20) / 20 : v))) };
   }
   /** Keeps enough of the war that this browser could carry it on if the host vanished. */
   apply(s: ReturnType<Sim['snapshot']>, me: string) {
+    if (s.m && s.m !== currentMap.id) setMap(s.m as MapId);
+    this.mapId = currentMap.id;
+    if (this.points.length !== POINTS.length) this.points = POINTS.map(() => ({ v: 0, owner: -1, hot: 0 }));
+    if (this.hillT.length !== HILLS.length) this.hillT = HILLS.map(() => 0);
     this.t = s.c / 10; this.winner = s.w; this.total = !!s.tc; this.level = s.l; const seen = new Set<number>();
     for (let i = 0; i + 9 < s.b.length; i += 10) { const [id, k, team, x, z, alt, yaw, aim, hp, f] = s.b.slice(i, i + 10); seen.add(id); let q = this.bodies.get(id); if (!q || q.k !== k) { q = this.make(k, team, x / 10, z / 10); this.bodies.delete(q.id); q.id = id; this.bodies.set(id, q); if (k === K.Hill) q.home = HILLS.findIndex((h) => hyp(h.x - q!.x, h.z - q!.z) < 3); else if (team === 2) q.home = 0; } this.ids = Math.max(this.ids, id + 1); q.team = team; q.x = x / 10; q.z = z / 10; q.alt = alt / 10; q.y = ground(q.x, q.z); q.yaw = yaw / 50; q.aim = aim / 50; q.hp = hp; q.moving = !!(f & 1); q.dead = !!(f & 2); if (f & 4) q.ord.t = 'follow'; else q.ord.t = 'go'; q.driver = f & 8 ? q.driver || -1 : 0; }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.bodies.delete(id);

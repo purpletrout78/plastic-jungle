@@ -23,6 +23,7 @@ export interface PublicLobby {
   players: number;
   maxPlayers: number;
   status: 'waiting' | 'playing';
+  map?: string;
   updatedAt: number;
 }
 
@@ -33,6 +34,7 @@ export interface LobbyAnnounce {
   players: number;
   maxPlayers: number;
   status: 'waiting' | 'playing' | 'closed';
+  map?: string;
 }
 
 const bytesToHex = (bytes: Uint8Array): string =>
@@ -92,21 +94,23 @@ export class LobbyDirectory {
     const players = Math.max(0, Math.floor(info.players));
     const maxPlayers = Math.max(1, Math.floor(info.maxPlayers));
     try {
+      const tags: string[][] = [
+        ['t', GAME_TAG],
+        ['t', LOBBY_TAG],
+        ['game', GAME_TAG],
+        ['roomCode', roomCode],
+        ['lobbyName', name],
+        ['hostName', hostName],
+        ['players', String(players)],
+        ['maxPlayers', String(maxPlayers)],
+        ['status', info.status],
+      ];
+      if (info.map) tags.push(['map', info.map]);
       const event = finalizeEvent(
         {
           kind: LOBBY_KIND,
           created_at: Math.floor(Date.now() / 1000),
-          tags: [
-            ['t', GAME_TAG],
-            ['t', LOBBY_TAG],
-            ['game', GAME_TAG],
-            ['roomCode', roomCode],
-            ['lobbyName', name],
-            ['hostName', hostName],
-            ['players', String(players)],
-            ['maxPlayers', String(maxPlayers)],
-            ['status', info.status],
-          ],
+          tags,
           content: `Plastic Jungle server "${name}" (${players}/${maxPlayers}) [${info.status}]`,
         },
         this.sk,
@@ -168,10 +172,12 @@ export class LobbyDirectory {
       const rawMax = Number.parseInt(tagValue(ev.tags, 'maxPlayers'), 10);
       const players = Number.isFinite(rawPlayers) && rawPlayers >= 0 ? rawPlayers : 0;
       const maxPlayers = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 4;
+      const rawMap = tagValue(ev.tags, 'map').trim().toLowerCase();
+      const map = rawMap === 'garden' || rawMap === 'kitchen' || rawMap === 'desk' ? rawMap : 'garden';
 
       latest.set(roomCode, {
         updatedAt,
-        lobby: { roomCode, name, hostName, players, maxPlayers, status, updatedAt },
+        lobby: { roomCode, name, hostName, players, maxPlayers, status, map, updatedAt },
       });
     }
 

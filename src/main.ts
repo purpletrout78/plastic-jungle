@@ -2,20 +2,24 @@ import '@fontsource/black-ops-one'; import '@fontsource-variable/rubik'; import 
 import { og } from '@opengamehq/sdk';
 import * as T from 'three';
 import { Sim, type Ev, type Body, isVehicle, flies } from './sim';
-import { K, DEFS, RECRUITS, WEAPONS, NADE_CD, SUPPLY_CAP, TICKETS, CONTROL_TIME, CAP_R, LEVELS, POINT_NAMES, ARMY, COLORS, RESPAWN, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC } from './defs';
-import { POINTS, HILLS, BASES, EDGE, ground, collide, wet } from './map';
-import { View, type Me } from './view'; import { Net, MAX_GUESTS } from './net'; import { LobbyDirectory, type PublicLobby } from './lobby'; import { Sound } from './audio'; import { rigs } from './models';
+import { K, DEFS, RECRUITS, WEAPONS, NADE_CD, SUPPLY_CAP, TICKETS, CONTROL_TIME, CAP_R, LEVELS, ARMY, COLORS, RESPAWN, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC } from './defs';
+import { MAPS, currentMap, setMap, hasCreek, type MapId, POINTS, HILLS, BASES, EDGE, ground, collide, wet } from './map';
+import { View, type Me, type Weather } from './view'; import { Net, MAX_GUESTS } from './net'; import { LobbyDirectory, type PublicLobby } from './lobby'; import { Sound } from './audio'; import { rigs } from './models';
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as E, menu = $('#menu'), hud = $('#hud');
 const el = (t: string, c = '', x = '') => { const e = document.createElement(t); if (c) e.className = c; if (x) e.textContent = x; return e; };
 const store = { get: (k: string) => { try { return JSON.parse(localStorage.getItem('pj-' + k) || 'null'); } catch { return null; } }, set: (k: string, v: unknown) => { try { localStorage.setItem('pj-' + k, JSON.stringify(v)); } catch { /* private window */ } } };
-const set = { sens: 1, invert: false, vol: 0.8, music: 0.5, q: 2, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, level: 1, coop: false, ...(store.get('set') || {}) }, save = () => store.set('set', set);
+const WEATHERS: Weather[] = ['sunny', 'golden', 'rain'], WEATHER_NAMES = ['Sunny', 'Golden Hour', 'Rain'];
+const set = { sens: 1, invert: false, vol: 0.8, music: 0.5, q: 2, weather: 0, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, level: 1, coop: false, map: 'garden' as MapId, ...(store.get('set') || {}) }, save = () => store.set('set', set);
+const activeWeather = (): Weather => WEATHERS[set.weather] || 'sunny';
+const activeMap = (): MapId => (MAPS.some((m) => m.id === set.map) ? set.map : 'garden') as MapId;
+const mapName = (id?: string) => MAPS.find((m) => m.id === id)?.name || 'Garden';
 const snd = new Sound(), net = new Net(), lobbyDir = new LobbyDirectory(); let view: View;
 interface LobbyPlayer { id: string; name: string; team: number; host: boolean }
 let sim = new Sim(1), mode: 'title' | 'lobby' | 'play' = 'title', command = false, paused = false, hostPaused = false, pid = 'me', over = false, out: Ev[] = [], acc = 0, sendT = 0, poseT = 0, last = performance.now(), lastSp = -1, busy = '', warT = 0;
-let lobby = { name: '', pub: true, code: '', players: [] as LobbyPlayer[] }, publicLobbies: PublicLobby[] = [], lobbiesLoading = false, announceTimer = 0, fetchGen = 0, srvListEl: HTMLElement | null = null, srvRefreshBtn: HTMLButtonElement | null = null;
+let lobby = { name: '', pub: true, code: '', weather: 'sunny' as Weather, map: 'garden' as MapId, players: [] as LobbyPlayer[] }, publicLobbies: PublicLobby[] = [], lobbiesLoading = false, announceTimer = 0, fetchGen = 0, srvListEl: HTMLElement | null = null, srvRefreshBtn: HTMLButtonElement | null = null;
 let placingBunker = false, bunkerYaw = 0, bunkerPos: { x: number; z: number; valid: boolean; why: string } | null = null;
-const me: Me = { id: 0, x: 0, y: 0, z: 0, yaw: Math.PI / 2, pitch: -0.05, moving: false, ride: 0, ads: 0 }; let vx = 0, vz = 0, vy = 0, air = false, w = 0, mag = WEAPONS.map((q) => q.mag), reload = 0, cool = 0, nadeCd = 0, spread = 0, lastHp = 100; const keys = new Set<string>(), mouse = { x: 0, y: 0, l: false, r: false, sx: 0, sy: 0, drag: false }, sel = new Set<number>();
+const me: Me = { id: 0, x: 0, y: 0, z: 0, yaw: Math.PI / 2, pitch: -0.05, moving: false, ride: 0, ads: 0 }; let vx = 0, vz = 0, vy = 0, air = false, w = 0, mag = WEAPONS.map((q) => q.mag), reload = 0, cool = 0, nadeCd = 0, spread = 0, lastHp = 100, stepT = 0; const keys = new Set<string>(), mouse = { x: 0, y: 0, l: false, r: false, sx: 0, sy: 0, drag: false }, sel = new Set<number>();
 let pick: ReturnType<View['pick']> | null = null; const nick = 'Sgt. ' + ['Button', 'Marble', 'Bramble', 'Thimble', 'Pebble', 'Clover', 'Biscuit', 'Nettle', 'Cricket', 'Acorn'][(Math.random() * 10) | 0], name = () => { try { return og.player.handle || nick; } catch { return nick; } };
 const hero = () => sim.byPid(pid), host = () => net.role !== 'client';
 
@@ -28,12 +32,25 @@ function command_(h: Body, m: any) {
   else if (m.t === 'bunker') { const r = sim.placeBunker(h.team, num(m.x), num(m.z), num(m.yaw)); tell(h, r ? { t: 'say', m: r, s: 'no' } : { t: 'say', m: 'MG Bunker deployed', s: 'buy' }); }
 }
 const tell = (h: Body, m: any) => { if (h.hero!.pid === pid) hear(m); else net.send(m, h.hero!.pid); };
-const hear = (m: any) => { if (m.m) toast(m.m); if (m.s) snd.fx(m.s); };
-const broadcastLobby = () => net.send({ t: 'lobby', name: lobby.name, code: lobby.code, pub: lobby.pub, players: lobby.players });
+const hear = (m: any) => { if (m.m) toast(m.m); if (m.s) snd.fx(m.s); if (m.m === 'MG Bunker deployed') snd.fx('radio', 0.8, 0); };
+const broadcastLobby = () => net.send({ t: 'lobby', name: lobby.name, code: lobby.code, pub: lobby.pub, weather: lobby.weather, map: lobby.map, players: lobby.players });
 function announceLobby(status: 'waiting' | 'playing' | 'closed') {
   if (net.role !== 'host' || !lobby.pub || !lobby.code) return;
   const count = status === 'closed' ? 0 : mode === 'lobby' ? lobby.players.length : sim.heroes().filter((h) => !h.hero!.bot).length;
-  void lobbyDir.announce({ roomCode: lobby.code, name: lobby.name, hostName: name(), players: count, maxPlayers: MAX_GUESTS + 1, status });
+  void lobbyDir.announce({ roomCode: lobby.code, name: lobby.name, hostName: name(), players: count, maxPlayers: MAX_GUESTS + 1, status, map: lobby.map });
+}
+function switchMap(id: MapId, rebuildSim = false) {
+  if (currentMap.id !== id) {
+    setMap(id);
+    view.rebuildWorld();
+    rebuildPointsHud();
+  }
+  if (rebuildSim) {
+    sim = new Sim(set.level, id);
+    sim.staff();
+    for (let i = 0; i < 600; i++) { sim.step(1 / 30); sim.ev.length = 0; }
+    view.disp.clear();
+  }
 }
 
 net.onJoin = (id, n) => {
@@ -43,8 +60,9 @@ net.onJoin = (id, n) => {
     lobby.players.push({ id, name: n, team, host: false }); broadcastLobby(); lobbySheet(); snd.fx('order'); announceLobby('waiting');
     return;
   }
+  switchMap(lobby.map);
   const c = [0, 1].map((t) => sim.heroes(t).filter((h) => !h.hero!.bot).length), mine = hero()?.team ?? 0, team = set.coop && !net.code.startsWith('OPEN') ? mine : c[0] <= c[1] ? 0 : 1;
-  sim.addHero(id, n, team, false); sim.staff(); toast(`${n} joined ${ARMY[team]}`); snd.fx('order'); net.send({ t: 'start' }, id); net.send({ ...sim.snapshot([]), t: 's' }, id); announceLobby('playing');
+  sim.addHero(id, n, team, false); sim.staff(); toast(`${n} joined ${ARMY[team]}`); snd.fx('order'); net.send({ t: 'start', weather: lobby.weather, map: lobby.map }, id); net.send({ ...sim.snapshot([]), t: 's' }, id); announceLobby('playing');
 };
 net.onLeave = (id) => {
   if (mode === 'lobby') { lobby.players = lobby.players.filter((p) => p.id !== id); broadcastLobby(); lobbySheet(); announceLobby('waiting'); return; }
@@ -53,9 +71,9 @@ net.onLeave = (id) => {
 const seenPose = new Map<string, number>();
 net.onMsg = (id, m) => {
   if (net.role === 'client') {
-    if (m.t === 'lobby') { lobby = { name: String(m.name || 'Server'), pub: !!m.pub, code: String(m.code || net.code), players: Array.isArray(m.players) ? m.players.map((p: any) => ({ id: String(p.id || ''), name: String(p.name || 'Guest'), team: p.team === 1 ? 1 : 0, host: !!p.host })) : [] }; pid = net.self; busy = ''; mode = 'lobby'; lobbySheet(); return; }
-    if (m.t === 'start') { pid = net.self; busy = ''; view.disp.clear(); begin(); return; }
-    if (m.t === 's' && mode === 'play') { const was = sim.winner; sim.apply(m, pid); view.events(sim, m.e, me.id); heard(m.e); if (was >= 0 && sim.winner < 0) { over = false; menu.replaceChildren(); begin(false); } }
+    if (m.t === 'lobby') { const w: Weather = WEATHERS.includes(m.weather) ? m.weather : 'sunny', mp: MapId = MAPS.some((x) => x.id === m.map) ? m.map : 'garden'; lobby = { name: String(m.name || 'Server'), pub: !!m.pub, code: String(m.code || net.code), weather: w, map: mp, players: Array.isArray(m.players) ? m.players.map((p: any) => ({ id: String(p.id || ''), name: String(p.name || 'Guest'), team: p.team === 1 ? 1 : 0, host: !!p.host })) : [] }; view.setWeather(w); switchMap(lobby.map, currentMap.id !== lobby.map); pid = net.self; busy = ''; mode = 'lobby'; lobbySheet(); return; }
+    if (m.t === 'start') { if (WEATHERS.includes(m.weather)) { lobby.weather = m.weather; view.setWeather(m.weather); } if (MAPS.some((x) => x.id === m.map)) { lobby.map = m.map; switchMap(lobby.map); } pid = net.self; busy = ''; view.disp.clear(); begin(); return; }
+    if (m.t === 's' && mode === 'play') { if (m.m && MAPS.some((x) => x.id === m.m) && m.m !== currentMap.id) switchMap(m.m as MapId); const was = sim.winner; sim.apply(m, pid); view.events(sim, m.e, me.id); heard(m.e); if (was >= 0 && sim.winner < 0) { over = false; menu.replaceChildren(); begin(false); } }
     else if (m.t === 'say') hear(m);
     return;
   }
@@ -64,7 +82,7 @@ net.onMsg = (id, m) => {
   const h = sim.byPid(id); if (!h) return; if (m.t === 'p') { const now = performance.now(), dt = (now - (seenPose.get(id) ?? now - 60)) / 1000; seenPose.set(id, now); sim.pose(h, m.x, m.y, m.z, m.a, m.b, (m.w | 0) % 3, !!m.m, m.s, dt); } else command_(h, m);
 };
 net.onLost = () => {
-  if (mode === 'lobby') { net.close(); pid = 'me'; mode = 'title'; lobby = { name: '', pub: true, code: '', players: [] }; title('The host closed the lobby.'); return; }
+  if (mode === 'lobby') { net.close(); pid = 'me'; mode = 'title'; lobby = { name: '', pub: true, code: '', weather: 'sunny', map: 'garden' as MapId, players: [] }; view.setWeather(activeWeather()); switchMap(activeMap(), true); title('The host closed the lobby.'); return; }
   pid = 'me'; const h = sim.heroes().find((q) => q.id === me.id); if (h) h.hero!.pid = 'me'; sim.adopt('me'); toast('The host left. Bots have taken over and the war goes on.'); if (over) results();
 };
 
@@ -76,23 +94,27 @@ function setPlacingBunker(on: boolean) {
   if (on) { bunkerYaw = command ? 0 : me.yaw; mouse.l = mouse.r = false; snd.fx('ui'); }
   else { bunkerPos = null; view?.setBunkerPreview(null); }
 }
-function begin(fresh = true) { mode = 'play'; command = false; paused = false; over = false; setPlacingBunker(false); lastSp = -1; warT = 0; w = 0; mag = WEAPONS.map((q) => q.mag); reload = 0; sel.clear(); hud.hidden = false; hud.className = ''; menu.replaceChildren(); if (fresh) out = []; me.pitch = -0.05; todoI = store.get('taught') ? 99 : 0; lock(); banner('Take the garden', 'Hold more points than the enemy to drain their army. Hold all five to win outright.', 5); snd.fx('deploy'); }
-function war() { const guests = sim.heroes().filter((h) => !h.hero!.bot && h.hero!.pid !== pid).map((h) => ({ p: h.hero!.pid, n: h.hero!.name, t: h.team })), mine = net.role === 'host' ? hero()?.team ?? 0 : 0; sim = new Sim(set.level); sim.addHero(pid, name(), mine, false); for (const g of guests) if (net.guests.includes(g.p)) sim.addHero(g.p, g.n, g.t, false); sim.staff(); view.disp.clear(); if (net.role === 'host') { announceLobby('playing'); announceTimer = 45; } begin(); }
-function solo() { net.close(); pid = 'me'; lobby = { name: '', pub: true, code: '', players: [] }; sim = new Sim(set.level); war(); }
+function begin(fresh = true) { mode = 'play'; command = false; paused = false; over = false; setPlacingBunker(false); lastSp = -1; warT = 0; w = 0; mag = WEAPONS.map((q) => q.mag); reload = 0; sel.clear(); hud.hidden = false; hud.className = ''; menu.replaceChildren(); if (fresh) out = []; me.pitch = -0.05; todoI = store.get('taught') ? 99 : 0; lock(); banner('Take the garden', 'Hold more points than the enemy to drain their army. Hold all ' + POINTS.length + ' to win outright.', 5); snd.fx('deploy'); }
+function war() { const guests = sim.heroes().filter((h) => !h.hero!.bot && h.hero!.pid !== pid).map((h) => ({ p: h.hero!.pid, n: h.hero!.name, t: h.team })), mine = net.role === 'host' ? hero()?.team ?? 0 : 0, m = net.role === 'host' ? lobby.map : activeMap(); switchMap(m); sim = new Sim(set.level, m); sim.addHero(pid, name(), mine, false); for (const g of guests) if (net.guests.includes(g.p)) sim.addHero(g.p, g.n, g.t, false); sim.staff(); view.disp.clear(); if (net.role === 'host') { announceLobby('playing'); announceTimer = 45; } begin(); }
+function solo() { net.close(); pid = 'me'; const m = activeMap(); lobby = { name: '', pub: true, code: '', weather: 'sunny', map: m, players: [] }; view.setWeather(activeWeather()); switchMap(m); sim = new Sim(set.level, m); war(); }
 async function createLobby(serverName: string, isPublic: boolean) {
   if (busy) return; snd.start(); wait('Creating server');
   try {
     await net.host(false); if (!busy) { net.close(); return; }
-    lobby = { name: serverName.trim().slice(0, 36) || `${name()}'s War`, pub: isPublic, code: net.code, players: [{ id: 'host', name: name(), team: 0, host: true }] };
+    const w = activeWeather(), mp = activeMap();
+    lobby = { name: serverName.trim().slice(0, 36) || `${name()}'s War`, pub: isPublic, code: net.code, weather: w, map: mp, players: [{ id: 'host', name: name(), team: 0, host: true }] };
+    view.setWeather(w);
+    switchMap(lobby.map, true);
     pid = 'host'; mode = 'lobby'; busy = ''; lobbySheet();
     if (lobby.pub) { announceLobby('waiting'); announceTimer = 45; }
   } catch { if (!busy) return; busy = ''; net.close(); title('Online play cannot be reached right now. Playing against bots still works.'); }
 }
 function startLobbyMatch() {
   if (net.role !== 'host') return;
-  sim = new Sim(set.level);
+  switchMap(lobby.map);
+  sim = new Sim(set.level, lobby.map);
   for (const p of lobby.players) if (p.id === 'host' || net.guests.includes(p.id)) sim.addHero(p.id, p.name, p.team, false);
-  sim.staff(); view.disp.clear(); net.send({ t: 'start' }); net.send({ ...sim.snapshot([]), t: 's' }); announceLobby('playing'); announceTimer = 45; begin();
+  sim.staff(); view.disp.clear(); net.send({ t: 'start', weather: lobby.weather, map: lobby.map }); net.send({ ...sim.snapshot([]), t: 's' }); announceLobby('playing'); announceTimer = 45; begin();
 }
 async function online(kind: 'quick' | 'host' | 'join', code = '') {
   if (busy) return; snd.start(); wait(kind === 'quick' ? 'Looking for an open war' : kind === 'host' ? 'Opening your war' : `Joining ${code}`);
@@ -107,10 +129,10 @@ async function online(kind: 'quick' | 'host' | 'join', code = '') {
     if (mode === 'lobby' || mode === 'play') { busy = ''; return; }
     if (!busy) { net.close(); return; }
     if (joined) { pid = net.self; view.disp.clear(); busy = ''; begin(); return; }
-    await net.host(kind === 'quick'); if (!busy) { net.close(); return; } busy = ''; pid = 'host'; lobby = { name: '', pub: false, code: net.code, players: [] }; sim = new Sim(set.level); war(); toast(kind === 'quick' ? 'No open war, so you are hosting one. Anyone can drop in.' : `Your code is ${net.code}. Friends can drop in any time.`, 7);
+    await net.host(kind === 'quick'); if (!busy) { net.close(); return; } busy = ''; pid = 'host'; lobby = { name: '', pub: false, code: net.code, weather: activeWeather(), map: activeMap(), players: [] }; war(); toast(kind === 'quick' ? 'No open war, so you are hosting one. Anyone can drop in.' : `Your code is ${net.code}. Friends can drop in any time.`, 7);
   } catch (e: any) { if (!busy) return; busy = ''; net.close(); const why = e?.message; title(why === 'nobody' ? 'No war is open under that code. Check it, or host your own.' : why === 'full' ? 'That war already has four players.' : why === 'timeout' ? 'The other player could not be reached. Some networks block direct connections.' : 'Online play cannot be reached right now. Playing against bots still works.'); }
 }
-function quit() { if (net.role === 'host' && lobby.pub) announceLobby('closed'); net.close(); pid = 'me'; mode = 'title'; over = false; command = false; setPlacingBunker(false); lobby = { name: '', pub: true, code: '', players: [] }; announceTimer = 0; hud.hidden = true; document.exitPointerLock?.(); sim = new Sim(1); sim.staff(); for (let i = 0; i < 900; i++) { sim.step(1 / 30); sim.ev.length = 0; } view.disp.clear(); title(); }
+function quit() { if (net.role === 'host' && lobby.pub) announceLobby('closed'); net.close(); pid = 'me'; mode = 'title'; over = false; command = false; setPlacingBunker(false); lobby = { name: '', pub: true, code: '', weather: 'sunny', map: 'garden' as MapId, players: [] }; announceTimer = 0; hud.hidden = true; document.exitPointerLock?.(); view.setWeather(activeWeather()); const m = activeMap(); switchMap(m, false); sim = new Sim(set.level, m); sim.staff(); for (let i = 0; i < 900; i++) { sim.step(1 / 30); sim.ev.length = 0; } view.disp.clear(); title(); }
 
 // ---- menus
 const btn = (t: string, f: () => void, small = '', cls = '') => { const b = el('button', cls, t) as HTMLButtonElement; if (small) b.append(el('small', '', small)); b.onclick = () => { snd.start(); snd.fx('ui'); f(); }; return b; };
@@ -125,7 +147,7 @@ function renderServerList() {
   const rows = publicLobbies.map((srv) => {
     const r = el('div', 'srv-row'), info = el('div', 'srv-info'), sub = el('div', 'srv-sub');
     info.append(el('div', 'srv-name', srv.name));
-    sub.append(el('span', '', `by ${srv.hostName}`), el('span', `srv-badge ${srv.status}`, srv.status === 'waiting' ? 'Waiting' : 'In Match'), el('span', '', `${srv.players} / ${srv.maxPlayers}`));
+    sub.append(el('span', '', `${mapName(srv.map)} · by ${srv.hostName}`), el('span', `srv-badge ${srv.status}`, srv.status === 'waiting' ? 'Waiting' : 'In Match'), el('span', '', `${srv.players}/${srv.maxPlayers}`));
     info.append(sub);
     const joinBtn = btn('Join', () => void online('join', srv.roomCode)) as HTMLButtonElement;
     joinBtn.disabled = srv.players >= srv.maxPlayers;
@@ -145,7 +167,7 @@ function title(note = '') {
   const h = el('h1', '', 'Plastic'); h.append(el('em', '', 'Jungle')); const code = el('input') as HTMLInputElement; code.type = 'text'; code.maxLength = 6; code.placeholder = 'Code'; code.setAttribute('aria-label', 'War code'); const go = () => { const c = code.value.trim().toUpperCase(); if (/^[A-Z0-9]{4,6}$/.test(c)) void online('join', c); else code.focus(); }; code.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); };
   const j = btn('Join', go); j.style.width = 'auto'; const msg = el('p', '', note || 'Two toy armies. One overgrown garden. The ants want both of you gone.'); if (note) { msg.style.color = 'var(--go)'; msg.setAttribute('role', 'alert'); }
   const left = el('div', 'sheet title');
-  left.append(h, msg, btn('Play', solo, 'Against bots', 'go'), choice(LEVELS.map((l) => l.name), set.level, (i) => { set.level = i; save(); }), btn('Create Server', createServer, 'Public or private lobby'), row(code, j), row(btn('How to play', () => help(() => title())), btn('Settings', () => settings(() => title()))), el('p', 'sm', 'Online players connect directly, so they can see each other’s IP address.'));
+  left.append(h, msg, btn('Play', solo, 'Against bots', 'go'), choice(LEVELS.map((l) => l.name), set.level, (i) => { set.level = i; save(); }), choice(MAPS.map((m) => m.name), MAPS.findIndex((m) => m.id === activeMap()), (i) => { set.map = MAPS[i].id; save(); switchMap(set.map, true); }), btn('Create Server', createServer, 'Public or private lobby'), row(code, j), row(btn('How to play', () => help(() => title())), btn('Settings', () => settings(() => title()))), el('p', 'sm', 'Online players connect directly, so they can see each other’s IP address.'));
   const panel = el('div', 'servers-panel'), head = el('div', 'srv-head');
   srvRefreshBtn = btn('Refresh', () => void refreshLobbies()) as HTMLButtonElement;
   head.append(el('h2', '', 'Public Servers'), srvRefreshBtn);
@@ -164,11 +186,11 @@ function createServer() {
   const visNote = el('p', 'sm', 'Public servers appear in the main menu. Private servers are joinable by code or invite only.');
   const vis = choice(['Public', 'Private'], 0, (i) => { isPublic = i === 0; });
   const coopL = el('label', '', 'Friends join my army'), coopI = el('input') as HTMLInputElement; coopI.type = 'checkbox'; coopI.checked = set.coop; coopI.onchange = () => { set.coop = coopI.checked; apply(); }; coopL.append(coopI);
-  sheet(true, el('h2', '', 'Create Server'), el('p', '', 'Server name'), nameIn, el('p', '', 'Visibility'), vis, visNote, el('p', '', 'Difficulty'), choice(LEVELS.map((l) => l.name), set.level, (i) => { set.level = i; save(); }), coopL, btn('Create Lobby', submit, '', 'go'), btn('Back', () => title()));
+  sheet(true, el('h2', '', 'Create Server'), el('p', '', 'Server name'), nameIn, el('p', '', 'Visibility'), vis, visNote, el('p', '', 'Map'), choice(MAPS.map((m) => m.name), MAPS.findIndex((m) => m.id === activeMap()), (i) => { set.map = MAPS[i].id; save(); switchMap(set.map, true); }), el('p', '', 'Difficulty'), choice(LEVELS.map((l) => l.name), set.level, (i) => { set.level = i; save(); }), el('p', '', 'Weather'), choice(WEATHER_NAMES, set.weather, (i) => { set.weather = i; apply(); }), coopL, btn('Create Lobby', submit, '', 'go'), btn('Back', () => title()));
 }
 function lobbySheet() {
   const meta = el('div', 'lobby-meta');
-  meta.append(el('span', `srv-badge ${lobby.pub ? 'waiting' : 'playing'}`, lobby.pub ? 'Public Server' : 'Private Server'), el('span', '', `Room Code: ${lobby.code}`));
+  meta.append(el('span', `srv-badge ${lobby.pub ? 'waiting' : 'playing'}`, lobby.pub ? 'Public Server' : 'Private Server'), el('span', '', mapName(lobby.map)), el('span', '', WEATHER_NAMES[WEATHERS.indexOf(lobby.weather)] || 'Sunny'), el('span', '', `Code: ${lobby.code}`));
   const list = el('div', 'lobby-players');
   for (const p of lobby.players) {
     const r = el('div', 'lobby-player');
@@ -191,16 +213,16 @@ function keysList() { const d = el('dl', 'keys'); for (const [k, t] of [['W A S 
 function help(back: () => void) { sheet(true, el('h2', '', 'How to play'), el('p', '', 'Stand inside a ring to capture it. Each point you hold earns plastic for recruits. Holding more points than the enemy drains their army, and holding all five for 20 seconds wins at once.'), keysList(), el('p', '', 'Tanks beat infantry and beetles. Helicopters beat tanks and mortars. Riflemen beat helicopters. Fire beats insects. Destroy an anthill for 70 plastic and some peace.'), btn('Back', back, '', 'go')); }
 function settings(back: () => void) {
   const range = (t: string, k: 'sens' | 'vol' | 'music', max: number) => { const l = el('label', '', t), i = el('input') as HTMLInputElement; i.type = 'range'; i.min = k === 'sens' ? '0.2' : '0'; i.max = String(max); i.step = '0.05'; i.value = String(set[k]); i.oninput = () => { set[k] = +i.value; apply(); }; l.append(i); return l; }, check = (t: string, k: 'invert' | 'calm' | 'coop') => { const l = el('label', '', t), i = el('input') as HTMLInputElement; i.type = 'checkbox'; i.checked = set[k]; i.onchange = () => { set[k] = i.checked; apply(); }; l.append(i); return l; };
-  sheet(true, el('h2', '', 'Settings'), range('Mouse speed', 'sens', 3), check('Invert look', 'invert'), range('Sound', 'vol', 1), range('Music', 'music', 1), el('p', '', 'Picture'), choice(['Fast', 'Balanced', 'Sharp'], set.q, (i) => { set.q = i; apply(); }), check('Less shake and flash', 'calm'), check('Friends join my army', 'coop'), btn('Back', back, '', 'go'));
+  sheet(true, el('h2', '', 'Settings'), range('Mouse speed', 'sens', 3), check('Invert look', 'invert'), range('Sound', 'vol', 1), range('Music', 'music', 1), el('p', '', 'Picture'), choice(['Fast', 'Balanced', 'Sharp'], set.q, (i) => { set.q = i; apply(); }), el('p', '', 'Weather'), choice(WEATHER_NAMES, set.weather, (i) => { set.weather = i; apply(); }), check('Less shake and flash', 'calm'), check('Friends join my army', 'coop'), btn('Back', back, '', 'go'));
 }
-function apply() { save(); snd.volume = set.vol; snd.music = set.music; snd.level(); view.calm = set.calm; view.quality(set.q); }
+function apply() { save(); snd.volume = set.vol; snd.music = set.music; snd.level(); view.calm = set.calm; view.quality(set.q); view.setWeather(net.role === 'client' ? lobby.weather : activeWeather()); }
 function invite() { const code = net.code || lobby.code, link = (() => { try { return og.invite.link(code); } catch { return null; } })(), b = btn(link ? 'Copy invite link' : 'Copy code', () => { const ok = () => { b.firstChild!.textContent = 'Copied'; }; navigator.clipboard?.writeText(link || code).then(ok).catch(() => { b.firstChild!.textContent = link || code; }); }, code); return b; }
 function pause() { if (mode !== 'play' || over || busy) return; paused = true; command = false; setPlacingBunker(false); hud.classList.remove('cmd'); keys.clear(); mouse.l = mouse.r = false; document.exitPointerLock?.(); const k: Node[] = [el('h2', '', 'Paused')]; if (net.role !== 'solo') k.push(el('p', '', 'The war goes on while this menu is open.')); k.push(btn('Keep fighting', resume, '', 'go')); if (net.role === 'host') k.push(invite()); k.push(btn('How to play', () => help(pause)), btn('Settings', () => settings(pause)), btn('Leave the war', quit)); sheet(true, ...k); }
 function resume() { paused = false; menu.replaceChildren(); lock(); }
 function results() {
   over = true; paused = false; command = false; setPlacingBunker(false); hud.classList.remove('cmd'); document.exitPointerLock?.(); const h = hero(), won = h?.team === sim.winner, tb = el('table'), hd = el('tr'); ['Sergeant', 'Kills', 'Insects', 'Captures', 'Falls'].forEach((t) => hd.append(el('th', '', t))); tb.append(hd); for (const q of sim.heroes().sort((a, b) => b.hero!.kills - a.hero!.kills)) { const r = el('tr', 't' + q.team), x = q.hero!; [x.name + (x.bot ? ' (bot)' : q === h ? ' (you)' : ''), x.kills, x.bugs, x.caps, x.deaths].forEach((v) => r.append(el('td', '', String(v)))); tb.append(r); }
   const x = h?.hero, score = x ? Math.round((x.kills * 10 + x.bugs * 3 + x.caps * 40 + (won ? 400 + sim.armies[h!.team].tickets * 3 : 0)) * [0.7, 1, 1.4][sim.level]) : 0, best = store.get('best') || 0; if (net.role !== 'client' && score > 0) { void og.leaderboard('war').submit(score).catch(() => {}); } if (score > best) store.set('best', score); if (won) { unlock('first_win'); if (sim.total) unlock('total_control'); if (net.role !== 'solo') unlock('drop_in'); }
-  sheet(true, el('h2', '', won ? 'The garden is yours' : `${ARMY[sim.winner] ?? 'Nobody'} holds the garden`), el('p', '', (sim.total ? 'All five points were held at once.' : `${ARMY[1 - sim.winner]} ran out of soldiers.`) + ` You scored ${score}. ${score > best ? 'That is your best war yet.' : `Your best is ${best}.`}`), tb, ...(net.role === 'client' ? [el('p', '', 'The host can start the next war.')] : [btn('Fight again', war, '', 'go')]), btn('Leave', quit));
+  sheet(true, el('h2', '', won ? 'The garden is yours' : `${ARMY[sim.winner] ?? 'Nobody'} holds the garden`), el('p', '', (sim.total ? 'All ' + POINTS.length + ' points were held at once.' : `${ARMY[1 - sim.winner]} ran out of soldiers.`) + ` You scored ${score}. ${score > best ? 'That is your best war yet.' : `Your best is ${best}.`}`), tb, ...(net.role === 'client' ? [el('p', '', 'The host can start the next war.')] : [btn('Fight again', war, '', 'go')]), btn('Leave', quit));
 }
 const unlock = (a: string) => void og.achievements.unlock(a).catch(() => {});
 
@@ -212,8 +234,8 @@ function heard(ev: Ev[]) {
   const h = hero(), mine = h?.team ?? 0; for (const e of ev as any[]) {
     if (e[0] === 'h' && e[1] === me.id) { $('#hit').className = e[2] ? 'k' : ''; hitT = e[2] ? 0.28 : 0.13; snd.fx(e[2] ? 'kill' : 'hit'); } else if (e[0] === 'o' && e[1] === me.id) { const a = Math.atan2(e[2] - me.x, e[3] - me.z), i = el('i'); i.dataset.a = String(a); i.dataset.t = '0.8'; $('#dirs').append(i); while ($('#dirs').children.length > 5) $('#dirs').firstChild!.remove(); snd.fx('hurt'); } else if (e[0] === 'd' && e[1] === me.id) { snd.fx('down'); view.shake = 1; } else if (e[0] === 'ride' && e[1] === me.id) unlock('behind_the_wheel');
     else if (e[0] === 'm') {
-      if (e[1] === 'point') { const n = POINT_NAMES[e[2]]; alerts.push({ ...POINTS[e[2]], t: 3 }); if (e[3] === mine) { banner(`${n} is ours`); snd.fx('take'); if (h && Math.hypot(h.x - POINTS[e[2]].x, h.z - POINTS[e[2]].z) < CAP_R) unlock('first_flag'); } else if (e[3] >= 0) { banner(`${ARMY[e[3]]} took ${n}`); snd.fx('lose'); } else if (e[4] === mine) { banner(`We lost ${n}`); snd.fx('lose'); } }
-      else if (e[1] === 'swarm') { banner('The colony is marching', `${POINT_NAMES[e[2]]} is about to be overrun`, 4.5); snd.fx('swarm'); alerts.push({ ...POINTS[e[2]], t: 8 }); } else if (e[1] === 'hill') { if (e[2] === mine) { banner('Anthill destroyed', '70 plastic for the army'); snd.fx('take'); unlock('exterminator'); } } else if (e[1] === 'win') { snd.fx(e[2] === mine ? 'win' : 'defeat'); overT = 1.6; }
+      if (e[1] === 'point') { const n = currentMap.points[e[2]]?.name || 'Point'; alerts.push({ ...POINTS[e[2]], t: 3 }); snd.fx('radio', 0.8, 0); if (e[3] === mine) { banner(`${n} is ours`); snd.fx('take'); if (h && Math.hypot(h.x - POINTS[e[2]].x, h.z - POINTS[e[2]].z) < CAP_R) unlock('first_flag'); } else if (e[3] >= 0) { banner(`${ARMY[e[3]]} took ${n}`); snd.fx('lose'); } else if (e[4] === mine) { banner(`We lost ${n}`); snd.fx('lose'); } }
+      else if (e[1] === 'swarm') { banner('The colony is marching', `${currentMap.points[e[2]]?.name || 'Point'} is about to be overrun`, 4.5); snd.fx('radio', 0.8, 0); snd.fx('swarm'); alerts.push({ ...POINTS[e[2]], t: 8 }); } else if (e[1] === 'hill') { if (e[2] === mine) { banner(`${currentMap.nestName} destroyed`, '70 plastic for the army'); snd.fx('take'); unlock('exterminator'); } } else if (e[1] === 'win') { snd.fx(e[2] === mine ? 'win' : 'defeat'); overT = 1.6; }
     }
   }
 }
@@ -236,7 +258,7 @@ $('#c').addEventListener('mousedown', (e) => { snd.start(); if (!live()) return;
 addEventListener('mouseup', (e) => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; if (mouse.drag && e.button === 0) { mouse.drag = false; $('#box').style.display = 'none'; if (!e.shiftKey) sel.clear(); const x0 = Math.min(mouse.sx, e.clientX), x1 = Math.max(mouse.sx, e.clientX), y0 = Math.min(mouse.sy, e.clientY), y1 = Math.max(mouse.sy, e.clientY), tiny = x1 - x0 < 6 && y1 - y0 < 6; let best = 0, bd = 40; for (const b of sim.bodies.values()) { if (b.team !== hero()?.team || b.hero || b.driver || b.k === K.Bunker) continue; const d = view.disp.get(b.id); if (!d) continue; const s = view.screen(d.x, d.y + 1, d.z); if (tiny) { const q = Math.hypot(s.x - e.clientX, s.y - e.clientY); if (q < bd) { bd = q; best = b.id; } } else if (s.x > x0 && s.x < x1 && s.y > y0 && s.y < y1) sel.add(b.id); } if (best) sel.add(best); if (sel.size) snd.fx('click'); } });
 addEventListener('wheel', (e) => { if (!live()) return; if (placingBunker) { bunkerYaw += Math.sign(e.deltaY) * (Math.PI / 12); return; } if (command) view.cmd.h = Math.max(30, Math.min(105, view.cmd.h + Math.sign(e.deltaY) * 7)); else swap((w + (e.deltaY > 0 ? 1 : 2)) % 3); }, { passive: true });
 $('#map').addEventListener('mousedown', (e) => { if (!command) return; const r = $('#map').getBoundingClientRect(); view.cmd.x = ((e.clientX - r.left) / r.width - 0.5) * 2 * EDGE; view.cmd.z = ((e.clientY - r.top) / r.height - 0.5) * 2 * EDGE; });
-function order(o: 'go' | 'follow', x: number, z: number, ids: number[] | null = null) { act({ t: 'ord', o, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, ids }); if (o === 'go') view.ping(x, z); snd.fx('order'); toast(o === 'go' ? (ids ? `${ids.length} moving out` : 'Army moving out') : 'Army, on me', 1.4); }
+function order(o: 'go' | 'follow', x: number, z: number, ids: number[] | null = null) { act({ t: 'ord', o, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, ids }); if (o === 'go') view.ping(x, z); snd.fx('order'); snd.fx('radio', 0.8, 0); toast(o === 'go' ? (ids ? `${ids.length} moving out` : 'Army moving out') : 'Army, on me', 1.4); }
 function swap(i: number) { if (w === i || me.ride) return; w = i; reload = 0; cool = 0.25; if (mag[w] <= 0) startReload(); snd.fx('click'); }
 function startReload() { if (me.ride || reload > 0 || mag[w] >= WEAPONS[w].mag) return; reload = WEAPONS[w].reload; snd.fx('reload'); }
 function nade() { const h = hero(); if (!h || h.dead || me.ride || nadeCd > 0) return; nadeCd = NADE_CD; const d = new T.Vector3(); view.cam.getWorldDirection(d); act({ t: 'f', w: 9, d: [d.x, d.y, d.z], i: 0 }); }
@@ -247,6 +269,7 @@ function body(h: Body, dt: number) {
   let f = 0, s = 0; if (on && !command) { if (keys.has('KeyW') || keys.has('ArrowUp')) f++; if (keys.has('KeyS') || keys.has('ArrowDown')) f--; if (keys.has('KeyD') || keys.has('ArrowRight')) s++; if (keys.has('KeyA') || keys.has('ArrowLeft')) s--; } const l = Math.hypot(f, s) || 1, firing = on && !command && !placingBunker && mouse.l, run = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && f > 0 && !firing && !mouse.r; me.ads += ((on && !command && !placingBunker && mouse.r && !u && w !== 2 ? 1 : 0) - me.ads) * Math.min(1, dt * 14);
   let top = u ? (u.k === K.Heli ? 14 : 6.8) : run ? 12 : me.ads > 0.5 ? 4.4 : 8; if (!(u?.k === K.Heli) && wet(me.x, me.z)) top *= 0.7; const sn = Math.sin(me.yaw), cs = Math.cos(me.yaw), tx = ((sn * f - cs * s) / l) * top, tz = ((cs * f + sn * s) / l) * top, k = 1 - Math.exp(-dt * (u ? 3 : air ? 4 : 14)); vx += (tx - vx) * k; vz += (tz - vz) * k;
   me.x += vx * dt; me.z += vz * dt; if (u?.k === K.Heli) { me.x = Math.max(-EDGE, Math.min(EDGE, me.x)); me.z = Math.max(-EDGE, Math.min(EDGE, me.z)); } else collide(me, u ? DEFS[K.Tank].r : 0.6, me.y); const g = ground(me.x, me.z); if (on && !command && !u && keys.has('Space') && !air) { vy = 8.5; air = true; } if (air) { vy -= 23 * dt; me.y += vy * dt; if (me.y <= g) { me.y = g; air = false; vy = 0; } } else me.y = g; me.moving = Math.hypot(vx, vz) > 1; if (me.moving) done(0);
+  if (on && !command && !u && !air && me.moving) { stepT -= dt * (run ? 1.45 : 1); if (stepT <= 0) { stepT = 0.36; snd.fx('step', 1, 0, wet(me.x, me.z) ? 1 : 0); } } else stepT = Math.min(stepT, 0.1);
   if (host()) sim.pose(h, me.x, me.y, me.z, me.yaw, me.pitch, w, me.moving, x.sp, Math.max(dt, 0.016)); else if ((poseT += dt) > 0.05) { poseT = 0; const r = (v: number) => Math.round(v * 100) / 100; net.send({ t: 'p', x: r(me.x), y: r(me.y), z: r(me.z), a: r(me.yaw), b: r(me.pitch), w, m: me.moving ? 1 : 0, s: x.sp }); h.x = me.x; h.z = me.z; }
   if (reload > 0 && (reload -= dt) <= 0) { mag[w] = WEAPONS[w].mag; snd.fx('click'); } if (!on || command || placingBunker || !pick) return;
   const m = view.muzzleAt(sim, me.id); if (!m) return; const shoot = (wp: number, speed: number, drop: number) => { const d = pick!.p.clone().sub(m), L = Math.max(1, d.length()); if (pick!.dist < 2 || L < 2) view.cam.getWorldDirection(d).multiplyScalar(20); d.normalize(); if (speed) d.y += (drop * L) / (2 * speed * speed); act({ t: 'f', w: wp, d: [d.x, d.y, d.z].map((v) => Math.round(v * 1e4) / 1e4), i: pick!.id }); return d; };
@@ -263,8 +286,24 @@ function todo() { const t = $('#todo'); if (todoI >= 99) { if (t.firstChild) t.r
 
 // ---- the HUD
 const marks: HTMLElement[] = [], pts: HTMLElement[] = [], items: HTMLElement[] = []; let cash!: HTMLElement, bunkerBtn!: HTMLElement; const css = (e: HTMLElement, k: string, v: string) => { if (e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v); }, txt = (e: Element, v: string) => { if (e.textContent !== v) e.textContent = v; };
+function rebuildPointsHud() {
+  $('#pts').replaceChildren();
+  pts.length = 0;
+  for (const m of marks) m.remove();
+  marks.length = 0;
+  POINTS.forEach((_, i) => {
+    const p = el('div', 'pt');
+    p.append(el('i'), el('b', '', 'ABCDEF'[i]));
+    $('#pts').append(p);
+    pts.push(p);
+    const m = el('div', 'mk');
+    m.append(el('b', '', 'ABCDEF'[i]), el('span'));
+    $('#marks').append(m);
+    marks.push(m);
+  });
+}
 function buildHud(icons: string[]) {
-  POINTS.forEach((_, i) => { const p = el('div', 'pt'); p.append(el('i'), el('b', '', 'ABCDE'[i])); $('#pts').append(p); pts.push(p); const m = el('div', 'mk'); m.append(el('b', '', 'ABCDE'[i]), el('span')); $('#marks').append(m); marks.push(m); });
+  rebuildPointsHud();
   WEAPONS.forEach((q, i) => { const d = el('div', 'it w'); const im = el('img') as HTMLImageElement; im.src = icons[i]; im.alt = ''; d.append(im, el('kbd', '', String(i + 1)), q.name === 'Flamethrower' ? 'Flamer' : q.name); $('#bar').append(d); items.push(d); }); cash = el('div'); cash.id = 'cash'; cash.append(el('b'), el('span', '', 'plastic'), el('span')); $('#bar').append(cash);
   RECRUITS.forEach((q, i) => { const d = el('div', 'it'); const im = el('img') as HTMLImageElement; im.src = icons[i + 3]; im.alt = ''; d.append(im, el('kbd', '', String(i + 4)), el('em', '', String(q.cost)), el('s'), q.name); $('#bar').append(d); items.push(d); });
   const bd = el('div', 'it'), bim = el('img') as HTMLImageElement; bim.src = icons[7]; bim.alt = ''; bd.append(bim, el('kbd', '', '8'), el('em', '', String(BUNKER_COST)), 'Bunker'); $('#bar').append(bd); bunkerBtn = bd;
@@ -272,9 +311,9 @@ function buildHud(icons: string[]) {
 const tags = new Map<number, HTMLElement>(); let mapT = 0;
 function drawHud(h: Body, dt: number) {
   const x = h.hero!, team = h.team, a = sim.armies[team]; $('#top').querySelectorAll<HTMLElement>('.side').forEach((s, t) => { txt(s.children[0], String(Math.ceil(sim.armies[t].tickets))); txt(s.children[1], ARMY[t] + (t === team ? ' (you)' : '')); css(s.querySelector('i')!, 'width', `${((sim.armies[t].tickets / TICKETS) * 100).toFixed(1)}%`); });
-  sim.points.forEach((p, i) => { const c = `pt own${p.owner}${p.hot > 0 ? ' hot' : ''}`; if (pts[i].className !== c) pts[i].className = c; const f = pts[i].children[0] as HTMLElement; css(f, 'height', `${Math.round(Math.abs(p.v) * 100)}%`); css(f, 'background', COLORS[p.v >= 0 ? 0 : 1]); const s = view.screen(POINTS[i].x, ground(POINTS[i].x, POINTS[i].z) + (command ? 2 : 12.5), POINTS[i].z), m = marks[i], vis = s.on && s.x > 20 && s.x < innerWidth - 20 && s.y > 60 && s.y < innerHeight - 110; css(m, 'display', vis ? 'block' : 'none'); if (vis) { m.style.transform = `translate(${s.x | 0}px,${s.y | 0}px)`; m.className = 'mk t' + p.owner; txt(m.children[1], command ? POINT_NAMES[i] : `${Math.round(Math.hypot(POINTS[i].x - me.x, POINTS[i].z - me.z))} m`); } });
+  sim.points.forEach((p, i) => { if (!pts[i] || !marks[i]) return; const c = `pt own${p.owner}${p.hot > 0 ? ' hot' : ''}`; if (pts[i].className !== c) pts[i].className = c; const f = pts[i].children[0] as HTMLElement; css(f, 'height', `${Math.round(Math.abs(p.v) * 100)}%`); css(f, 'background', COLORS[p.v >= 0 ? 0 : 1]); const s = view.screen(POINTS[i].x, ground(POINTS[i].x, POINTS[i].z) + (command ? 2 : 12.5), POINTS[i].z), m = marks[i], vis = s.on && s.x > 20 && s.x < innerWidth - 20 && s.y > 60 && s.y < innerHeight - 110; css(m, 'display', vis ? 'block' : 'none'); if (vis) { m.style.transform = `translate(${s.x | 0}px,${s.y | 0}px)`; m.className = 'mk t' + p.owner; txt(m.children[1], command ? (currentMap.points[i]?.name || 'Point ' + 'ABCDEF'[i]) : `${Math.round(Math.hypot(POINTS[i].x - me.x, POINTS[i].z - me.z))} m`); } });
   const hold = sim.armies.findIndex((q) => q.hold > 0); txt($('#hold'), hold >= 0 ? `${ARMY[hold]} has total control: ${Math.ceil(CONTROL_TIME - sim.armies[hold].hold)}` : '');
-  const at = POINTS.findIndex((p) => Math.hypot(p.x - me.x, p.z - me.z) < CAP_R), cp = $('#cap'); css(cp, 'opacity', at >= 0 && !h.dead && !command ? '1' : '0'); if (at >= 0) { const p = sim.points[at], i = cp.querySelector('i') as HTMLElement, mine = team ? -p.v : p.v; txt(cp.children[0], me.ride ? 'Climb out to capture' : p.owner === team && mine >= 1 ? `${POINT_NAMES[at]} is ours` : mine < 0 ? `Driving them out of ${POINT_NAMES[at]}` : `Capturing ${POINT_NAMES[at]}`); css(i, 'width', `${Math.round(Math.abs(p.v) * 100)}%`); css(i, 'background', COLORS[p.v >= 0 ? 0 : 1]); }
+  const at = POINTS.findIndex((p) => Math.hypot(p.x - me.x, p.z - me.z) < CAP_R), cp = $('#cap'); css(cp, 'opacity', at >= 0 && !h.dead && !command ? '1' : '0'); if (at >= 0) { const p = sim.points[at], i = cp.querySelector('i') as HTMLElement, mine = team ? -p.v : p.v, pname = currentMap.points[at]?.name || 'Point ' + 'ABCDEF'[at]; txt(cp.children[0], me.ride ? 'Climb out to capture' : p.owner === team && mine >= 1 ? `${pname} is ours` : mine < 0 ? `Driving them out of ${pname}` : `Capturing ${pname}`); css(i, 'width', `${Math.round(Math.abs(p.v) * 100)}%`); css(i, 'background', COLORS[p.v >= 0 ? 0 : 1]); }
   const u = sim.bodies.get(me.ride), hp = u ? u.hp / DEFS[u.k].hp : h.hp / 100; css($('#hp').children[0] as HTMLElement, 'width', `${Math.round(hp * 100)}%`); $('#hp').classList.toggle('low', hp < 0.35); txt($('#hp').children[1], u ? `${DEFS[u.k].name} ${Math.ceil(u.hp)}` : String(Math.ceil(h.hp))); css($('#vig'), 'opacity', String(Math.max(0, Math.min(0.75, (0.5 - hp) * 1.5)).toFixed(2))); if (h.hp > lastHp + 50) $('#dirs').replaceChildren(); lastHp = h.hp;
   txt($('#gun').children[0], u ? (cool > 0.12 ? 'Loading' : 'Ready') : reload > 0 ? 'Reload' : String(mag[w])); txt($('#gun').children[1], u ? (u.k === K.Tank ? 'Cannon' : 'Minigun') : WEAPONS[w].name); txt($('#nade'), u ? (u.k === K.Heli ? (nadeCd > 0 ? 'Rockets loading' : 'Right click: rockets') : 'F to climb out') : nadeCd > 0 ? `Grenade in ${Math.ceil(nadeCd)}` : 'Grenade ready (G)');
   WEAPONS.forEach((_, i) => items[i].classList.toggle('on', i === w && !u)); const sup = sim.supply(team); RECRUITS.forEach((r, i) => { const e = items[i + 3], q = a.queue.filter((z) => z.i === i); e.classList.toggle('no', a.cash < r.cost || sup + r.supply * r.n > SUPPLY_CAP); css(e.querySelector('s')!, 'height', a.queue[0]?.i === i ? `${Math.round((1 - a.queue[0].t / r.time) * 100)}%` : '0%'); txt(e.querySelector('em')!, q.length ? `×${q.length}` : String(r.cost)); }); txt(cash.children[0], String(Math.floor(a.cash))); txt(cash.children[2], `Army ${sup} of ${SUPPLY_CAP}`);
@@ -285,8 +324,8 @@ function drawHud(h: Body, dt: number) {
   hitT -= dt; css($('#hit'), 'opacity', hitT > 0 ? '1' : '0'); for (const i of [...$('#dirs').children] as HTMLElement[]) { const t = +i.dataset.t! - dt; if (t <= 0) { i.remove(); continue; } i.dataset.t = String(t); i.style.opacity = String(Math.min(1, t * 2)); i.style.transform = `rotate(${me.yaw - +i.dataset.a!}rad)`; } if (mouse.drag) { const b = $('#box').style; b.display = 'block'; b.left = Math.min(mouse.x, mouse.sx) + 'px'; b.top = Math.min(mouse.y, mouse.sy) + 'px'; b.width = Math.abs(mouse.x - mouse.sx) + 'px'; b.height = Math.abs(mouse.y - mouse.sy) + 'px'; }
   if (command) txt($('#cmdtip'), placingBunker ? placeTip : sel.size ? `${sel.size} selected. Right click sends them` : 'Drag to select. Right click sends the whole army. Tab returns'); txt($('#net'), net.role === 'solo' ? '' : `${net.role === 'host' ? 'Hosting' : 'Joined'} ${net.code} · ${sim.heroes().filter((q) => !q.hero!.bot).length} of 4`);
   for (const q of sim.heroes()) { if (q.id === me.id || q.team !== team || q.hero!.bot) continue; let t = tags.get(q.id); if (!t) { t = el('div', 'mk nm', q.hero!.name); $('#marks').append(t); tags.set(q.id, t); } const d = view.disp.get(q.id), s = d ? view.screen(d.x, d.y + 2.8, d.z) : null; css(t, 'display', s?.on && !q.dead ? 'block' : 'none'); if (s) t.style.transform = `translate(${s.x | 0}px,${s.y | 0}px)`; } for (const [id, t] of tags) if (!sim.bodies.has(id)) { t.remove(); tags.delete(id); }
-  if ((mapT -= dt) > 0) return; mapT = 0.1; const c = ($('#map') as HTMLCanvasElement).getContext('2d')!, S = 400, m = (v: number) => (v / (EDGE * 2) + 0.5) * S; c.drawImage(view.mapImg, 0, 0, S, S); for (let i = 0; i < 4; i++) { const b = [...sim.bodies.values()].find((q) => q.k === K.Hill && Math.hypot(q.x - HILLS[i].x, q.z - HILLS[i].z) < 4); if (b) { c.fillStyle = '#7a3a1c'; c.beginPath(); c.moveTo(m(HILLS[i].x), m(HILLS[i].z) - 12); c.lineTo(m(HILLS[i].x) + 13, m(HILLS[i].z) + 9); c.lineTo(m(HILLS[i].x) - 13, m(HILLS[i].z) + 9); c.fill(); } } BASES.forEach((b, t) => { c.fillStyle = COLORS[t]; c.fillRect(m(b.x) - 11, m(b.z) - 11, 22, 22); });
-  c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = "22px 'Black Ops One'"; POINTS.forEach((p, i) => { const o = sim.points[i].owner; c.fillStyle = o >= 0 ? COLORS[o] : '#efe8d2'; c.beginPath(); c.arc(m(p.x), m(p.z), 17, 0, 7); c.fill(); c.strokeStyle = '#10281a'; c.lineWidth = 3; c.stroke(); c.fillStyle = '#10281a'; c.fillText('ABCDE'[i], m(p.x), m(p.z) + 1); });
+  if ((mapT -= dt) > 0) return; mapT = 0.1; const c = ($('#map') as HTMLCanvasElement).getContext('2d')!, S = 400, m = (v: number) => (v / (EDGE * 2) + 0.5) * S; c.drawImage(view.mapImg, 0, 0, S, S); for (let i = 0; i < HILLS.length; i++) { const b = [...sim.bodies.values()].find((q) => q.k === K.Hill && Math.hypot(q.x - HILLS[i].x, q.z - HILLS[i].z) < 4); if (b) { c.fillStyle = '#7a3a1c'; c.beginPath(); c.moveTo(m(HILLS[i].x), m(HILLS[i].z) - 12); c.lineTo(m(HILLS[i].x) + 13, m(HILLS[i].z) + 9); c.lineTo(m(HILLS[i].x) - 13, m(HILLS[i].z) + 9); c.fill(); } } BASES.forEach((b, t) => { c.fillStyle = COLORS[t]; c.fillRect(m(b.x) - 11, m(b.z) - 11, 22, 22); });
+  c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = "22px 'Black Ops One'"; POINTS.forEach((p, i) => { const o = sim.points[i].owner; c.fillStyle = o >= 0 ? COLORS[o] : '#efe8d2'; c.beginPath(); c.arc(m(p.x), m(p.z), 17, 0, 7); c.fill(); c.strokeStyle = '#10281a'; c.lineWidth = 3; c.stroke(); c.fillStyle = '#10281a'; c.fillText('ABCDEF'[i], m(p.x), m(p.z) + 1); });
   for (const b of sim.bodies.values()) { if (b.dead || b.k !== K.Bunker) continue; if (b.team !== team && b.team < 2 && !seen(b, team)) continue; const bx = m(b.x), bz = m(b.z), ang = Math.PI / 2 - b.yaw, rad = (DEFS[K.Bunker].range / (EDGE * 2)) * S; c.fillStyle = b.team === 0 ? 'rgba(63,134,255,0.22)' : 'rgba(255,154,43,0.22)'; c.beginPath(); c.moveTo(bx, bz); c.arc(bx, bz, rad, ang - BUNKER_ARC, ang + BUNKER_ARC); c.closePath(); c.fill(); }
   for (const b of sim.bodies.values()) { if (b.dead || b.k === K.Hill || b.id === me.id || b.hero?.ride) continue; if (b.team !== team && b.team < 2 && !seen(b, team)) continue; if (b.k === K.Bunker) { c.save(); c.translate(m(b.x), m(b.z)); c.rotate(Math.PI / 4); c.fillStyle = COLORS[b.team]; c.strokeStyle = '#10281a'; c.lineWidth = 2.5; c.beginPath(); c.rect(-6, -6, 12, 12); c.fill(); c.stroke(); c.restore(); continue; } const r = isVehicle(b.k) ? 7 : b.team === 2 ? 3 : 4.5; c.fillStyle = b.team === 2 ? '#8e2213' : COLORS[b.team]; c.strokeStyle = sel.has(b.id) ? '#fff' : '#10281a'; c.lineWidth = 2; c.beginPath(); if (isVehicle(b.k)) c.rect(m(b.x) - r, m(b.z) - r, r * 2, r * 2); else c.arc(m(b.x), m(b.z), r, 0, 7); c.stroke(); c.fill(); }
   for (const q of alerts) { c.strokeStyle = '#ff4a30'; c.lineWidth = 5; c.beginPath(); c.arc(m(q.x), m(q.z), 20 + ((q.t * 1.6) % 1) * 22, 0, 7); c.stroke(); } c.save(); c.translate(m(me.x), m(me.z)); c.rotate(Math.PI - me.yaw); c.fillStyle = '#fff'; c.strokeStyle = '#10281a'; c.lineWidth = 3; c.beginPath(); c.moveTo(0, -14); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.closePath(); c.stroke(); c.fill(); c.restore(); if (command) { c.strokeStyle = '#fff'; c.lineWidth = 2; const r = view.cmd.h * 0.55; c.strokeRect(m(view.cmd.x - r * 1.5), m(view.cmd.z - r), (r * 3 * S) / EDGE / 2, (r * 2 * S) / EDGE / 2); }
@@ -311,8 +350,10 @@ function frame(now: number) {
   if (net.role === 'host' && lobby.pub && (mode === 'lobby' || mode === 'play') && (announceTimer -= dt) <= 0) { announceTimer = 45; announceLobby(mode === 'lobby' ? 'waiting' : 'playing'); }
   view.update(sim, halt ? 0.0001 : dt, h ? me : null, mode !== 'play' || !h ? 'title' : command ? 'command' : 'play', sel); view.adapt(raw);
   if (h) { drawHud(h, dt); todo(); } if (toastT > 0 && (toastT -= dt) <= 0) $('#toast').style.opacity = '0'; if (banT > 0 && (banT -= dt) <= 0) $('#banner').style.opacity = '0'; for (let i = alerts.length - 1; i >= 0; i--) if ((alerts[i].t -= dt) <= 0) alerts.splice(i, 1);
-  if (mode === 'play' && sim.winner >= 0 && !over) { if (overT <= 0) overT = 1.6; if ((overT -= dt) <= 0) results(); } if (mode !== 'play' && sim.winner >= 0) { sim = new Sim(1); sim.staff(); }
-  let chop = 0, heat = 0; const ear = view.cam.position; for (const b of sim.bodies.values()) { const d = Math.hypot(b.x - ear.x, b.z - ear.z); if (b.k === K.Heli) chop = Math.max(chop, 1 - d / 55); if (h && b.team !== h.team && !b.dead && b.k !== K.Hill && d < 45) heat += 0.12; } snd.rotor(mode === 'play' && !halt ? Math.max(0, chop) : 0); snd.heat += (Math.min(1, heat) - snd.heat) * dt;
+  if (mode === 'play' && sim.winner >= 0 && !over) { if (overT <= 0) overT = 1.6; if ((overT -= dt) <= 0) results(); } if (mode !== 'play' && sim.winner >= 0) { sim = new Sim(set.level, currentMap.id); sim.staff(); }
+  let chop = 0, heat = 0, tankVol = h && sim.bodies.get(me.ride)?.k === K.Tank ? 0.85 : 0, tankMove = tankVol > 0 ? me.moving : false; const ear = view.cam.position; for (const b of sim.bodies.values()) { const d = Math.hypot(b.x - ear.x, b.z - ear.z); if (b.k === K.Heli) chop = Math.max(chop, 1 - d / 55); if (b.k === K.Tank && !b.dead && !(h && b.id === me.ride)) { const tv = (1 - d / 42) * 0.55; if (tv > tankVol) { tankVol = tv; tankMove = b.moving; } } if (h && b.team !== h.team && !b.dead && b.k !== K.Hill && d < 45) heat += 0.12; }
+  const active = mode === 'play' && !halt; snd.rotor(active ? Math.max(0, chop) : 0); snd.tank(active ? Math.max(0, tankVol) : 0, tankMove); snd.heat += (Math.min(1, heat) - snd.heat) * dt;
+  const creekNear = hasCreek() ? Math.max(0, Math.min(1, 1 - Math.max(0, Math.abs(ear.x - 14 * Math.sin(ear.z * 0.045)) - 5) / 22)) : (wet(ear.x, ear.z) ? 0.35 : 0), rainLevel = view.weather === 'rain' ? 1 : 0; snd.ambience(creekNear, snd.heat, rainLevel, active);
   if (!ready) { ready = true; try { og.ready(); } catch { /* outside OpenGame */ } }
 }
 /** Pictures for the recruiting bar, taken of the real models. */
@@ -324,8 +365,9 @@ function icons() {
 // a hidden tab stops drawing, so a worker keeps the war moving for the guests
 function heartbeat() { let t = performance.now(), k1 = t; const beat = () => { const n = performance.now(); if (n - k1 > 1000) { k1 = n; net.tick(); } if (document.hidden && net.role === 'host' && mode === 'play') { tick((n - t) / 1000); last = n; } t = n; }; try { const k = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),40)'], { type: 'text/javascript' }))); k.onmessage = beat; let fell = false; k.onerror = () => { if (!fell) { fell = true; setInterval(beat, 40); } }; } catch { setInterval(beat, 40); } }
 async function start() {
+  const m = activeMap(); setMap(m); sim = new Sim(set.level, m);
   const init = og.init(); try { view = new View($<HTMLCanvasElement>('#c')); } catch { menu.textContent = ''; sheet(true, el('h2', '', 'This browser cannot draw the garden'), el('p', '', 'Plastic Jungle needs WebGL 2. Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration on.')); return; }
-  view.onFx = (n, x, y, z, v) => { const c = view.cam, d = Math.hypot(x - c.position.x, y - c.position.y, z - c.position.z), rt = new T.Vector3(1, 0, 0).applyQuaternion(c.quaternion); snd.fx(n, n === 'deploy' ? (hero()?.team === v ? 1 : 0) : Math.max(0, 1 - d / (n === 'boom' || n === 'cannon' ? 120 : 75)), Math.max(-0.8, Math.min(0.8, ((x - c.position.x) * rt.x + (z - c.position.z) * rt.z) / Math.max(8, d))), v); };
+  view.onFx = (n, x, y, z, v) => { const c = view.cam, d = Math.hypot(x - c.position.x, y - c.position.y, z - c.position.z), rt = new T.Vector3(1, 0, 0).applyQuaternion(c.quaternion), fall = n === 'boom' || n === 'cannon' ? 120 : n === 'whiz' || n === 'whistle' ? 40 : 75; snd.fx(n, n === 'deploy' ? (hero()?.team === v ? 1 : 0) : Math.max(0, 1 - d / fall), Math.max(-0.8, Math.min(0.8, ((x - c.position.x) * rt.x + (z - c.position.z) * rt.z) / Math.max(8, d))), v); };
   buildHud(icons()); apply(); sim.staff(); for (let i = 0; i < 1500; i++) { sim.step(1 / 30); sim.ev.length = 0; } view.warm(); title(); heartbeat(); requestAnimationFrame(frame); $('#c').addEventListener('webglcontextlost', (e) => { e.preventDefault(); sheet(true, el('h2', '', 'The picture stopped'), el('p', '', 'The graphics driver reset. Reload to carry on.'), btn('Reload', () => location.reload(), '', 'go')); });
   addEventListener('pagehide', () => { if (net.role === 'host' && lobby.pub) announceLobby('closed'); net.bye(); }); document.addEventListener('visibilitychange', () => { if (document.hidden && net.role === 'solo' && live()) pause(); });
   try { await init; og.onPause((p) => { hostPaused = p; }); og.audio.onHostMute((m) => { snd.muted = m; snd.level(); }); } catch { /* standalone */ } const code = (() => { try { return og.invite.code; } catch { return null; } })() || new URLSearchParams(location.search).get('join'); if (code && /^[A-Z0-9]{4,6}$/.test(code) && mode === 'title') void online('join', code);
