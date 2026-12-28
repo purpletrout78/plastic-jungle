@@ -222,8 +222,209 @@ function bunkerGun() {
   return join(...g);
 }
 
+const arch = (r: number, len: number, segs = 16) => new T.CylinderGeometry(r, r, len, segs, 1, false, -HP, Math.PI);
+const bag = (r = 0.16, l = 0.36) => new T.CapsuleGeometry(r, l, 2, 7);
+function star(outer: number, inner: number, depth: number, b = 0.015) {
+  const s = new T.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + HP, r = i % 2 ? inner : outer;
+    if (i) s.lineTo(Math.cos(a) * r, Math.sin(a) * r); else s.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  s.closePath();
+  const g = new T.ExtrudeGeometry(s, { depth, bevelSize: b, bevelThickness: b, bevelSegments: 1 });
+  g.translate(0, 0, -depth / 2);
+  return g;
+}
+function wedge(w: number, d: number, h: number, b = 0.04) {
+  const s = new T.Shape();
+  s.moveTo(-d / 2, 0); s.lineTo(d / 2, 0); s.lineTo(-d / 2 + 0.08, h); s.closePath();
+  const g = new T.ExtrudeGeometry(s, { depth: w - b * 2, bevelSize: b, bevelThickness: b, bevelSegments: 1 });
+  g.translate(0, 0, -w / 2 + b); g.rotateY(HP);
+  return g;
+}
+
+function barracks() {
+  const S1 = '#cbb584', S2 = '#b8a272', DK = '#1e2124';
+  const g: T.BufferGeometry[] = [
+    // foundation plinth seated at y = 0
+    P(slab(5.4, 0.35, 5.2, 0.08), D, [0, 0.175, 0]),
+    // lower skirt wall + eaves trim + arched Quonset barrel
+    P(slab(4.36, 0.56, 4.38, 0.05), B, [0, 0.63, 0]),
+    P(slab(4.56, 0.12, 4.54, 0.03), D, [0, 0.9, 0]),
+    P(arch(2.15, 4.4, 16), A, [0, 0.85, 0], [-HP, 0, 0]),
+    // front arched vestibule doorway facing +Z
+    P(slab(2.04, 0.09, 0.62, 0.025), D, [0, 0.395, 2.28]),
+    P(slab(0.32, 1.18, 0.44, 0.04), B, [0.78, 0.94, 2.38]),
+    P(slab(0.32, 1.18, 0.44, 0.04), B, [-0.78, 0.94, 2.38]),
+    P(arch(0.92, 0.36, 12), D, [0, 1.44, 2.32], [-HP, 0, 0]),
+    P(new T.TorusGeometry(0.78, 0.14, 6, 12, Math.PI), B, [0, 1.44, 2.48]),
+    P(box(1.26, 1.04, 0.14), DK, [0, 0.92, 2.36]),
+    P(arch(0.63, 0.14, 12), DK, [0, 1.44, 2.36], [-HP, 0, 0]),
+    // gold star emblem medallion over front doorway
+    P(tube(0.36, 0.36, 0.08, 12), D, [0, 2.66, 2.25], [HP, 0, 0]),
+    P(star(0.3, 0.125, 0.07), GOLD, [0, 2.66, 2.32]),
+    // rear service door
+    P(slab(1.12, 1.34, 0.18, 0.03), B, [0, 1.02, -2.24]),
+    P(box(0.84, 1.16, 0.1), X, [0, 0.98, -2.3]),
+    P(ball(0.055, 6), GOLD, [0.28, 0.98, -2.38]),
+    // primary ridge turbine vent + secondary rear pipe vent
+    P(slab(0.76, 0.32, 0.92, 0.05), D, [0, 3.0, -0.35]),
+    P(tube(0.24, 0.28, 0.22, 8), B, [0, 3.22, -0.35]),
+    P(new T.ConeGeometry(0.42, 0.22, 8), D, [0, 3.38, -0.35]),
+    P(tube(0.14, 0.16, 0.32, 8), D, [0, 3.04, -1.42]),
+    P(tube(0.2, 0.2, 0.06, 8), X, [0, 3.22, -1.42]),
+  ];
+  // 4 raised Quonset arch ribs framing 3 window bays per side
+  for (const z of [-2.12, -0.72, 0.72, 2.12]) {
+    g.push(P(arch(2.24, 0.22, 16), B, [0, 0.85, z], [-HP, 0, 0]));
+  }
+  for (const s of [-1, 1]) {
+    // 3 side windows with dark recessed frames, panes, mullions, and brow awnings
+    for (const z of [-1.42, 0, 1.42]) {
+      g.push(
+        P(slab(0.42, 0.68, 0.78, 0.04), X, [s * 2.04, 1.24, z]),
+        P(box(0.08, 0.46, 0.56), DK, [s * 2.23, 1.24, z]),
+        P(box(0.04, 0.48, 0.05), X, [s * 2.27, 1.24, z]),
+        P(box(0.04, 0.05, 0.58), X, [s * 2.27, 1.24, z]),
+        P(slab(0.28, 0.07, 0.84, 0.02), D, [s * 2.2, 1.6, z], [0, 0, -s * 0.25]),
+      );
+    }
+    // two courses of sandbags wrapping each front corner
+    g.push(
+      P(bag(), S1, [s * 1.48, 0.48, 2.34], [0, 0, HP], [0.85, 1, 1.2]),
+      P(bag(), S2, [s * 2.12, 0.48, 2.3], [0, -s * 0.3, HP], [0.85, 1, 1.2]),
+      P(bag(), S1, [s * 2.42, 0.48, 1.78], [HP, 0, 0], [1.2, 1, 0.85]),
+      P(bag(0.15, 0.34), S2, [s * 1.66, 0.72, 2.32], [0, -s * 0.12, HP], [0.82, 1, 1.18]),
+      P(bag(0.15, 0.34), S1, [s * 2.26, 0.72, 2.08], [0, -s * 0.78, HP], [0.82, 1, 1.18]),
+    );
+  }
+  return join(...g);
+}
+
+function armory() {
+  const DK = '#1d2024';
+  const g: T.BufferGeometry[] = [
+    // wide beveled foundation plinth seated at y = 0
+    P(slab(6.2, 0.4, 5.8, 0.1), D, [0, 0.2, 0]),
+    // heavy industrial core + upper clerestory block + dark side window band
+    P(slab(4.8, 1.48, 4.6, 0.1), A, [0, 1.14, -0.15]),
+    P(slab(4.56, 0.88, 4.44, 0.08), B, [0, 2.22, -0.15]),
+    P(box(4.62, 0.3, 3.3), X, [0, 2.22, -0.15]),
+    P(box(4.66, 0.18, 3.24), DK, [0, 2.22, -0.15]),
+    // wide vehicle bay portal facing +Z
+    P(slab(0.66, 1.98, 0.64, 0.06), B, [1.68, 1.39, 2.24]),
+    P(slab(0.66, 1.98, 0.64, 0.06), B, [-1.68, 1.39, 2.24]),
+    P(slab(4.18, 0.62, 0.76, 0.07), B, [0, 2.4, 2.3]),
+    P(box(2.74, 1.72, 0.14), DK, [0, 1.26, 2.12]),
+    // partially raised slatted garage shutter
+    P(box(2.72, 0.56, 0.1), X, [0, 1.82, 2.22]),
+    P(box(2.7, 0.05, 0.13), D, [0, 1.62, 2.23]),
+    P(box(2.7, 0.05, 0.13), D, [0, 1.82, 2.23]),
+    P(box(2.7, 0.05, 0.13), D, [0, 2.0, 2.23]),
+    // gold hazard stripe backing on lintel
+    P(box(3.74, 0.34, 0.04), DK, [0, 2.4, 2.68]),
+    // sloped vehicle entry ramp
+    P(slab(2.86, 0.16, 0.72, 0.04), D, [0, 0.24, 2.66], [0.22, 0, 0]),
+    // rear service door between exhaust housings
+    P(slab(1.06, 1.28, 0.16, 0.03), B, [0, 1.04, -2.44]),
+    P(box(0.8, 1.08, 0.1), X, [0, 0.99, -2.5]),
+    P(ball(0.055, 6), GOLD, [0.26, 0.99, -2.57]),
+  ];
+  for (let i = 0; i < 8; i++) {
+    g.push(P(box(0.18, 0.22, 0.05), GOLD, [-1.54 + i * 0.44, 2.4, 2.69], [0, 0, 0.52]));
+  }
+  // 3 stepped sawtooth industrial roof ridges with framed forward-facing skylights
+  for (const z of [1.24, -0.14, -1.52]) {
+    g.push(
+      P(wedge(3.96, 1.38, 0.72), A, [0, 2.62, z]),
+      P(box(3.52, 0.28, 0.08), DK, [0, 2.95, z + 0.66], [-0.11, 0, 0]),
+      P(box(0.08, 0.3, 0.1), B, [-0.88, 2.95, z + 0.66], [-0.11, 0, 0]),
+      P(box(0.08, 0.3, 0.1), B, [0.88, 2.95, z + 0.66], [-0.11, 0, 0]),
+    );
+  }
+  for (const s of [-1, 1]) {
+    // sloped side armor skirt, parapet coping, corner bollard, and twin rear smokestacks
+    g.push(
+      P(slab(0.54, 1.82, 4.5, 0.08), B, [s * 2.28, 1.24, -0.15], [0, 0, s * 0.18]),
+      P(slab(0.32, 0.54, 4.46, 0.05), D, [s * 2.16, 2.86, -0.15]),
+      P(tube(0.14, 0.16, 0.56, 8), D, [s * 1.98, 0.68, 2.58]),
+      P(tube(0.148, 0.148, 0.15, 8), GOLD, [s * 1.98, 0.9, 2.58]),
+      P(slab(0.92, 1.88, 0.86, 0.06), D, [s * 1.48, 1.34, -2.36]),
+      P(tube(0.4, 0.45, 0.24, 10), D, [s * 1.48, 2.38, -2.36]),
+      P(tube(0.28, 0.38, 1.24, 10), X, [s * 1.48, 3.08, -2.36]),
+      P(tube(0.36, 0.37, 0.09, 10), D, [s * 1.48, 2.92, -2.36]),
+      P(tube(0.305, 0.32, 0.12, 10), GOLD, [s * 1.48, 3.46, -2.36]),
+      P(tube(0.34, 0.3, 0.14, 10), D, [s * 1.48, 3.74, -2.36]),
+      P(tube(0.21, 0.21, 0.04, 10), DK, [s * 1.48, 3.8, -2.36]),
+    );
+    // 3 armored side buttresses seated on the plinth
+    for (const z of [-1.75, -0.15, 1.45]) {
+      g.push(
+        P(slab(0.68, 2.1, 0.52, 0.06), D, [s * 2.42, 1.28, z], [0, 0, s * 0.22]),
+        P(slab(0.64, 0.24, 0.6, 0.04), B, [s * 2.3, 2.3, z]),
+      );
+    }
+  }
+  return join(...g);
+}
+
+function helipad() {
+  const DK = '#1e2124';
+  const g: T.BufferGeometry[] = [
+    // raised octagonal landing deck (base at y = 0, top at y = 0.45) with dark apron and team-color rim
+    P(tube(3.7, 3.9, 0.45, 8), D, [0, 0.225, 0], [0, Math.PI / 8, 0]),
+    P(tube(2.96, 2.96, 0.03, 8), X, [0, 0.455, 0], [0, Math.PI / 8, 0]),
+    P(new T.TorusGeometry(3.32, 0.21, 6, 8), A, [0, 0.47, 0], [HP, 0, Math.PI / 8], [1, 1, 0.56]),
+    // bold gold circle and non-overlapping H landing marking at y = 0.48
+    P(new T.TorusGeometry(2.12, 0.08, 5, 16), GOLD, [0, 0.47, 0], [HP, 0, 0], [1, 1, 0.42]),
+    P(box(0.54, 0.06, 2.48), GOLD, [-0.82, 0.48, 0]),
+    P(box(0.54, 0.06, 2.48), GOLD, [0.82, 0.48, 0]),
+    P(box(1.1, 0.06, 0.54), GOLD, [0, 0.48, 0]),
+    // facing chevron on the +Z curb edge
+    P(new T.ConeGeometry(0.28, 0.42, 3), GOLD, [0, 0.615, 3.07], [HP, 0, 0], [1, 1, 0.24]),
+    // raised +X side equipment platform with control box and fuel-drum cluster
+    P(slab(0.84, 0.58, 2.36, 0.06), D, [3.26, 0.29, 0]),
+    P(slab(0.56, 0.9, 0.68, 0.05), B, [3.24, 1.03, -0.5]),
+    P(slab(0.14, 0.34, 0.5, 0.02), DK, [2.98, 1.25, -0.5], [0, 0, 0.32]),
+    P(ball(0.08, 6), GOLD, [3.24, 1.55, -0.5]),
+    P(tube(0.018, 0.024, 0.66, 5), D, [3.38, 1.79, -0.72]),
+    P(slab(0.42, 0.3, 0.36, 0.03), X, [3.28, 0.73, -0.98]),
+    // two ribbed fuel drums with gold bands and filler caps
+    P(tube(0.24, 0.24, 0.72, 10), A, [3.26, 0.94, 0.22]),
+    P(tube(0.26, 0.26, 0.05, 10), D, [3.26, 0.75, 0.22]),
+    P(tube(0.26, 0.26, 0.05, 10), D, [3.26, 1.13, 0.22]),
+    P(tube(0.255, 0.255, 0.09, 10), GOLD, [3.26, 0.94, 0.22]),
+    P(tube(0.05, 0.05, 0.05, 6), GOLD, [3.34, 1.32, 0.16]),
+    P(tube(0.24, 0.24, 0.72, 10), B, [3.22, 0.94, 0.78]),
+    P(tube(0.26, 0.26, 0.05, 10), D, [3.22, 0.75, 0.78]),
+    P(tube(0.26, 0.26, 0.05, 10), D, [3.22, 1.13, 0.78]),
+    P(tube(0.255, 0.255, 0.09, 10), GOLD, [3.22, 0.94, 0.78]),
+    P(tube(0.05, 0.05, 0.05, 6), GOLD, [3.3, 1.32, 0.72]),
+    // windsock pole rising on the back edge (y ~ 2.4)
+    P(tube(0.18, 0.22, 0.16, 8), B, [0, 0.58, -3.07]),
+    P(tube(0.045, 0.06, 1.84, 6), D, [0, 1.48, -3.07]),
+    P(ball(0.07, 6), GOLD, [0, 2.43, -3.07]),
+    P(tube(0.025, 0.025, 0.22, 5), D, [0.11, 2.26, -3.07], [0, 0, -HP]),
+    P(tube(0.13, 0.16, 0.26, 8), GOLD, [0.34, 2.24, -3.07], [0, 0, -HP - 0.12]),
+    P(tube(0.1, 0.13, 0.24, 8), A, [0.58, 2.2, -3.07], [0, 0, -HP - 0.17]),
+    P(tube(0.065, 0.1, 0.22, 8), GOLD, [0.8, 2.15, -3.07], [0, 0, -HP - 0.22]),
+  ];
+  // 4 corner beacon bollards with gold lights along the diagonal rim mid-edges
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * 2.17, z = sz * 2.17;
+    g.push(
+      P(tube(0.18, 0.22, 0.14, 8), B, [x, 0.58, z]),
+      P(tube(0.11, 0.13, 0.5, 8), X, [x, 0.88, z]),
+      P(ball(0.15, 8), GOLD, [x, 1.18, z]),
+      P(tube(0.15, 0.15, 0.05, 8), D, [x, 1.33, z]),
+    );
+  }
+  return join(...g);
+}
+
 export const rigs: Record<string, T.BufferGeometry[]> = {
   soldier: [torso(false), rifle, leg, leg], hero: [torso(true), rifle, leg, leg], bazooka: [bazooka], flamer: [flamer], mortar: [mortar], tank: [tankHull(), turret], heli: [heliBody, rotor, tailRotor], bunker: [bunkerBase(), bunkerGun()],
+  barracks: [barracks()], armory: [armory()], helipad: [helipad()],
   ant: [antBody, antA, antB], beetle: [beetleBody, beetleA, beetleB], wasp: [waspBody, wing, wing], hill: [hill()],
   cockroach: [roachBody, roachA, roachB], fly: [flyBody, flyWing, flyWing], crumbNest: [crumbNest()],
 };

@@ -1,6 +1,6 @@
 import * as T from 'three';
-import { K, DEFS, COLORS, BUNKER_ARC } from './defs';
-import { Sim, type Body, type Ev, turn, isBug, isVehicle, flies } from './sim';
+import { K, DEFS, COLORS, BUNKER_ARC, BASE_BUILD_R } from './defs';
+import { Sim, type Body, type Ev, turn, isBug, isVehicle, flies, isBuilding } from './sim';
 import { BASES, POINTS, HILLS, PROPS, EDGE, GRID, GN, CELL, WATER, currentMap, ground, cast, near, rng, wet } from './map';
 import { rigs, props, PROP_H, tuft, fort } from './models';
 
@@ -33,7 +33,8 @@ const wrapOff = (d: number, span: number) => ((((d + span * 0.5) % span) + span)
 export class View {
   scene = new T.Scene(); cam = new T.PerspectiveCamera(62, 1, 0.1, 420); r: T.WebGLRenderer; disp = new Map<number, Disp>(); weather: Weather = 'sunny'; private parts: Record<string, Part[]> = {}; private sun!: T.DirectionalLight; private hemi!: T.HemisphereLight; private sunOff = new V(-50, 75, 42); private skyU!: { uHorizon: { value: T.Color }; uZenith: { value: T.Color }; uSunCol: { value: T.Color }; uSunDir: { value: T.Vector3 }; uCloudMix: { value: number } }; private time = { value: 0 }; private corpses: Corpse[] = []; private flying: Flying[] = []; private puffs: Puff[] = []; private tr: { a: T.Vector3; b: T.Vector3; t: number; c: T.Color }[] = []; private scarList: Scar[] = []; private waves: Wave[] = []; private casingList: Casing[] = []; private pollenData: Drift[] = []; private rainData: Drift[] = [];
   private tracers!: T.InstancedMesh; private glow!: T.InstancedMesh; private smoke!: T.InstancedMesh; private shells!: T.InstancedMesh; private bars!: T.InstancedMesh; private rings!: T.InstancedMesh; private scars!: T.InstancedMesh; private scarAlpha!: T.InstancedBufferAttribute; private casings!: T.InstancedMesh; private pollen!: T.InstancedMesh; private pollenMat!: T.MeshBasicMaterial; private rain!: T.InstancedMesh; private flags: { cloth: T.Mesh; ring: T.Mesh; h: number }[] = []; private flash!: T.PointLight; private water!: T.MeshStandardMaterial; shake = 0; private pings: { x: number; z: number; t: number }[] = []; mapImg!: HTMLCanvasElement; cmd = { x: 0, z: 0, h: 62 }; private pr = 1; private ft = 16; private slow = 0; calm = false; onFx = (_n: string, _x: number, _y: number, _z: number, _v = 0) => {}; private kickBack = 0; private lastMeId = -1;
-  private previewGroup = new T.Group(); private previewGhostMat!: T.MeshStandardMaterial; private previewArcMat!: T.MeshBasicMaterial; private previewLineMat!: T.LineBasicMaterial; private previewArcGeo!: T.BufferGeometry; private previewLineGeo!: T.BufferGeometry; private previewLast = { x: NaN, z: NaN, yaw: NaN };
+  private previewGroup = new T.Group(); private previewBunker = new T.Group(); private previewBarracks!: T.Mesh; private previewArmory!: T.Mesh; private previewHelipad!: T.Mesh; private previewGhostMat!: T.MeshStandardMaterial; private previewArcMat!: T.MeshBasicMaterial; private previewLineMat!: T.LineBasicMaterial; private previewArcGeo!: T.BufferGeometry; private previewLineGeo!: T.BufferGeometry; private previewLast = { x: NaN, z: NaN, yaw: NaN };
+  private baseZoneGeo!: T.BufferGeometry; private baseZoneRing!: T.Mesh; private baseZoneLast = { x: NaN, z: NaN };
   private bunkerArcs = new T.Group(); private bunkerArcMat!: T.MeshBasicMaterial; private bunkerArcSlots: { m: T.Mesh; geo: T.BufferGeometry; x: number; z: number; yaw: number }[] = [];
   private worldGroup = new T.Group();
   constructor(public canvas: HTMLCanvasElement) {
@@ -68,7 +69,7 @@ export class View {
     this.rain = new T.InstancedMesh(new T.BoxGeometry(0.025, 1.35, 0.025), new T.MeshBasicMaterial({ color: '#cfe4ee', transparent: true, opacity: 0.42, depthWrite: false }), 360); this.rain.frustumCulled = false; this.rain.count = 0; this.rain.visible = false; s.add(this.rain);
     for (let i = 0; i < 360; i++) this.rainData.push({ x: (rp() - 0.5) * 56, y: (rp() - 0.5) * 34, z: (rp() - 0.5) * 56, sp: 1, ph: 0, s: 0.85 + rp() * 0.45 });
     const plastic = trim(new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0 })), shell = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.08 }), gloss = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, transparent: true, opacity: 0.6, side: T.DoubleSide }), dirt = new T.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
-    const caps: Record<string, number> = { soldier: 180, hero: 8, bazooka: 8, flamer: 8, mortar: 70, tank: 48, heli: 48, bunker: 40, ant: 120, beetle: 20, wasp: 50, hill: 6, cockroach: 20, fly: 50, crumbNest: 6 };
+    const caps: Record<string, number> = { soldier: 180, hero: 8, bazooka: 8, flamer: 8, mortar: 70, tank: 48, heli: 48, bunker: 40, barracks: 6, armory: 6, helipad: 6, ant: 120, beetle: 20, wasp: 50, hill: 6, cockroach: 20, fly: 50, crumbNest: 6 };
     for (const [k, gs] of Object.entries(rigs)) this.parts[k] = gs.map((g, i) => {
       const m = new T.InstancedMesh(g, k === 'hill' || k === 'crumbNest' ? dirt : (k === 'wasp' || k === 'fly') && i ? gloss : ['ant', 'beetle', 'wasp', 'cockroach', 'fly'].includes(k) ? shell : plastic, caps[k]);
       m.castShadow = !((k === 'wasp' || k === 'fly') && i); m.receiveShadow = true; m.frustumCulled = false; m.count = 0; m.setColorAt(0, WHITE); s.add(m); return { m, n: 0 };
@@ -78,14 +79,22 @@ export class View {
     const segs = 24, rings = 8, range = DEFS[K.Bunker].range;
     this.previewArcGeo = makeArcGeo();
     this.previewArcMat = new T.MeshBasicMaterial({ color: '#58e078', transparent: true, opacity: 0.24, side: T.DoubleSide, depthWrite: false });
-    const arcMesh = new T.Mesh(this.previewArcGeo, this.previewArcMat); arcMesh.renderOrder = 3;
+    const previewCone = new T.Mesh(this.previewArcGeo, this.previewArcMat); previewCone.renderOrder = 3;
     const lp: number[] = []; for (let j = 0; j <= rings; j++) { const rad = (j / rings) * range; lp.push(Math.sin(-BUNKER_ARC) * rad, 0.28, Math.cos(-BUNKER_ARC) * rad); }
     for (let i = 1; i <= segs; i++) { const a = -BUNKER_ARC + (i / segs) * BUNKER_ARC * 2; lp.push(Math.sin(a) * range, 0.28, Math.cos(a) * range); }
     for (let j = rings - 1; j >= 0; j--) { const rad = (j / rings) * range; lp.push(Math.sin(BUNKER_ARC) * rad, 0.28, Math.cos(BUNKER_ARC) * rad); }
     this.previewLineGeo = new T.BufferGeometry(); this.previewLineGeo.setAttribute('position', new T.Float32BufferAttribute(lp, 3));
     this.previewLineMat = new T.LineBasicMaterial({ color: '#58e078', transparent: true, opacity: 0.9, depthWrite: false });
-    const arcLine = new T.Line(this.previewLineGeo, this.previewLineMat); arcLine.renderOrder = 4;
-    this.previewGroup.add(ghostBase, ghostGun, arcMesh, arcLine); this.previewGroup.visible = false; s.add(this.previewGroup);
+    const previewLine = new T.Line(this.previewLineGeo, this.previewLineMat); previewLine.renderOrder = 4;
+    this.previewBunker.add(ghostBase, ghostGun, previewCone, previewLine);
+    this.previewBarracks = new T.Mesh(rigs.barracks[0], this.previewGhostMat);
+    this.previewArmory = new T.Mesh(rigs.armory[0], this.previewGhostMat);
+    this.previewHelipad = new T.Mesh(rigs.helipad[0], this.previewGhostMat);
+    this.previewBarracks.visible = this.previewArmory.visible = this.previewHelipad.visible = false;
+    this.previewGroup.add(this.previewBunker, this.previewBarracks, this.previewArmory, this.previewHelipad); this.previewGroup.visible = false; s.add(this.previewGroup);
+    this.baseZoneGeo = new T.RingGeometry(BASE_BUILD_R - 0.6, BASE_BUILD_R, 72, 1).rotateX(-Math.PI / 2);
+    this.baseZoneRing = new T.Mesh(this.baseZoneGeo, new T.MeshBasicMaterial({ color: '#58e078', transparent: true, opacity: 0.45, side: T.DoubleSide, depthWrite: false }));
+    this.baseZoneRing.renderOrder = 3; this.baseZoneRing.visible = false; s.add(this.baseZoneRing);
     this.bunkerArcMat = new T.MeshBasicMaterial({ color: COLORS[0], transparent: true, opacity: 0.14, side: T.DoubleSide, depthWrite: false });
     for (let i = 0; i < 18; i++) { const geo = makeArcGeo(), m = new T.Mesh(geo, this.bunkerArcMat); m.renderOrder = 2; m.visible = false; this.bunkerArcs.add(m); this.bunkerArcSlots.push({ m, geo, x: NaN, z: NaN, yaw: NaN }); }
     this.bunkerArcs.visible = false; s.add(this.bunkerArcs);
@@ -112,6 +121,7 @@ export class View {
     this.flags.length = 0; this.scarList.length = 0; this.corpses.length = 0; this.flying.length = 0; this.tr.length = 0; this.puffs.length = 0; this.waves.length = 0; this.pings.length = 0; this.casingList.length = 0; this.disp.clear();
     for (const sl of this.bunkerArcSlots) { sl.x = sl.z = sl.yaw = NaN; sl.m.visible = false; }
     this.previewLast.x = this.previewLast.z = this.previewLast.yaw = NaN;
+    this.baseZoneLast.x = this.baseZoneLast.z = NaN; if (this.baseZoneRing) this.baseZoneRing.visible = false;
     this.terrain(); this.plants(rng(11)); this.places();
   }
   private terrain() {
@@ -306,6 +316,9 @@ export class View {
     else if (k === K.Tank) { this.put('tank', 0, this.local(base, 0, Math.abs(s) * 0.03, 0, -d.kick * 0.03), c); this.put('tank', 1, this.local(base, 0, 0, -d.kick * 0.25, 0, d.aim - d.yaw), c); }
     else if (k === K.Heli) { this.put('heli', 0, this.local(base, 0, 0, 0, d.mv * 0.2, 0, Math.sin(t * 1.7 + d.x) * 0.05), c); this.put('heli', 1, this.local(base, 0, 1.75, 0.1 + d.mv * 0.3, d.mv * 0.2, t * 26), c); this.put('heli', 2, this.local(base, 0.16, 0.95 + d.mv * 0.8, -4.1, t * 30), c); }
     else if (k === K.Bunker) { this.put('bunker', 0, this.local(base, 0, 0, 0), c); this.put('bunker', 1, this.local(base, 0, 0, -d.kick * 0.14, 0, d.aim - d.yaw), c); }
+    else if (k === K.Barracks) this.put('barracks', 0, this.local(base, 0, 0, 0), c);
+    else if (k === K.Armory) this.put('armory', 0, this.local(base, 0, 0, 0), c);
+    else if (k === K.Helipad) this.put('helipad', 0, this.local(base, 0, 0, 0), c);
     else if (k === K.Ant || k === K.Beetle) { const r = k === K.Ant ? 'ant' : currentMap.bugStyle === 'indoor' ? 'cockroach' : 'beetle'; this.put(r, 0, this.local(base, 0, Math.abs(s) * 0.06, d.atk * 0.5, -d.atk * 0.35), WHITE); this.put(r, 1, this.local(base, 0, 0, 0, 0, s * 0.3, 0.04), WHITE); this.put(r, 2, this.local(base, 0, 0, 0, 0, -s * 0.3, -0.04), WHITE); }
     else if (k === K.Wasp) { const r = currentMap.bugStyle === 'indoor' ? 'fly' : 'wasp', f = Math.sin(t * 70 + d.x) * 0.9; this.put(r, 0, this.local(base, 0, Math.sin(t * 4 + d.z) * 0.2, d.atk * 0.6, 0.25 - d.atk), WHITE); this.put(r, 1, this.local(base, 0, 0.3, 0, 0, 0, f), WHITE); this.put(r, 2, this.local(base, 0, 0.3, 0, 0, Math.PI, f), WHITE); }
     else if (k === K.Hill) this.put(currentMap.bugStyle === 'indoor' ? 'crumbNest' : 'hill', 0, this.local(base, 0, -0.3, 0), WHITE);
@@ -315,18 +328,36 @@ export class View {
   // ---- effects
   puff(x: number, y: number, z: number, n: number, sp: number, s: number, life: number, c: string, glow: boolean, g = 0, up = 0) { const col = new T.Color(c); for (let i = 0; i < n && this.puffs.length < 1100; i++) { const a = Math.random() * 6.28, e = Math.random() * 2 - 1, v = sp * (0.3 + Math.random() * 0.7), q = Math.sqrt(1 - e * e); this.puffs.push({ x, y, z, vx: Math.sin(a) * q * v, vy: e * v + up, vz: Math.cos(a) * q * v, t: 0, life: life * (0.6 + Math.random() * 0.6), s: s * (0.6 + Math.random() * 0.7), g, c: col, glow }); } }
   ping(x: number, z: number) { this.pings.push({ x, z, t: 0 }); }
-  setBunkerPreview(p: { x: number; z: number; yaw: number; valid: boolean } | null) {
-    if (!p) { this.previewGroup.visible = false; return; }
-    const gy = ground(p.x, p.z), col = p.valid ? '#58e078' : '#ff4e42';
+  setBuildPreview(p: { k: K; x: number; z: number; yaw: number; valid: boolean; base?: { x: number; z: number } } | null): void {
+    if (!p) { this.previewGroup.visible = false; this.baseZoneRing.visible = false; return; }
+    const gy = ground(p.x, p.z), col = p.valid ? '#58e078' : '#ff4e42', isBunk = p.k === K.Bunker;
     this.previewGroup.position.set(p.x, gy, p.z); this.previewGroup.rotation.y = p.yaw;
-    this.previewGhostMat.color.set(col); this.previewArcMat.color.set(col); this.previewLineMat.color.set(col);
-    if (!(Math.hypot(p.x - this.previewLast.x, p.z - this.previewLast.z) < 0.05 && Math.abs(p.yaw - this.previewLast.yaw) < 0.005)) {
-      this.previewLast = { x: p.x, z: p.z, yaw: p.yaw };
-      liftArc(this.previewArcGeo.attributes.position as T.BufferAttribute, p.x, p.z, gy, p.yaw, 0.24);
-      liftArc(this.previewLineGeo.attributes.position as T.BufferAttribute, p.x, p.z, gy, p.yaw, 0.28);
+    this.previewGhostMat.color.set(col);
+    this.previewBunker.visible = isBunk;
+    this.previewBarracks.visible = p.k === K.Barracks;
+    this.previewArmory.visible = p.k === K.Armory;
+    this.previewHelipad.visible = p.k === K.Helipad;
+    if (isBunk) {
+      this.previewArcMat.color.set(col); this.previewLineMat.color.set(col);
+      if (!(Math.hypot(p.x - this.previewLast.x, p.z - this.previewLast.z) < 0.05 && Math.abs(p.yaw - this.previewLast.yaw) < 0.005)) {
+        this.previewLast = { x: p.x, z: p.z, yaw: p.yaw };
+        liftArc(this.previewArcGeo.attributes.position as T.BufferAttribute, p.x, p.z, gy, p.yaw, 0.24);
+        liftArc(this.previewLineGeo.attributes.position as T.BufferAttribute, p.x, p.z, gy, p.yaw, 0.28);
+      }
     }
+    if (isBuilding(p.k) && p.base) {
+      this.baseZoneRing.position.set(p.base.x, 0, p.base.z);
+      if (!(Math.hypot(p.base.x - this.baseZoneLast.x, p.base.z - this.baseZoneLast.z) < 0.05)) {
+        this.baseZoneLast.x = p.base.x; this.baseZoneLast.z = p.base.z;
+        const rp = this.baseZoneGeo.attributes.position as T.BufferAttribute;
+        for (let i = 0; i < rp.count; i++) rp.setY(i, ground(p.base.x + rp.getX(i), p.base.z + rp.getZ(i)) + 0.22);
+        rp.needsUpdate = true;
+      }
+      this.baseZoneRing.visible = true;
+    } else this.baseZoneRing.visible = false;
     this.previewGroup.visible = true;
   }
+  setBunkerPreview(p: { x: number; z: number; yaw: number; valid: boolean } | null) { this.setBuildPreview(p ? { k: K.Bunker, ...p } : null); }
   muzzleAt(sim: Sim, id: number) { const b = sim.bodies.get(id), d = this.disp.get(b?.hero?.ride || id); if (!b || !d) return null; const u = b.hero?.ride ? sim.bodies.get(b.hero.ride) : b, k = u?.k, a = d.aim, s = Math.sin(a), c = Math.cos(a), f = k === K.Tank ? 3.6 : k === K.Heli ? 1.8 : k === K.Bunker ? 1.9 : 1.15; return new V(d.x + s * f - (k === K.Rifle || k === K.Hero ? c * 0.07 : 0), d.y + (k === K.Tank ? 1.95 : k === K.Heli ? -0.6 : k === K.Bunker ? 1.42 : 1.38 + d.pitch * 0.6), d.z + c * f + (k === K.Rifle || k === K.Hero ? s * 0.07 : 0)); }
   tracer(a: T.Vector3, b: T.Vector3, team: number) { if (this.tr.length < 300) this.tr.push({ a, b, t: 0, c: new T.Color(team === 0 ? '#9fd4ff' : '#ffd27a') }); }
   events(sim: Sim, ev: Ev[], mine: number) {
@@ -351,7 +382,7 @@ export class View {
       case 'f': if (e[1] !== mine) this.flame(sim, e[1], e[2], e[3], e[4]); break;
       case 'p': { const o = e[9] === mine ? this.muzzleAt(sim, mine) : null; this.flying.push({ m: e[1], x: o?.x ?? e[2], y: o?.y ?? e[3], z: o?.z ?? e[4], vx: e[5], vy: e[6], vz: e[7], g: e[8], t: 0 }); const d = this.disp.get(sim.bodies.get(e[9])?.hero?.ride || e[9]); if (d) d.kick = 1; if (e[1] !== 'n') this.puff(e[2], e[3], e[4], 5, 2, 0.8, 0.6, '#e8e2d4', false, -1); this.onFx({ t: 'cannon', m: 'mortar', r: 'rocket', n: 'throw' }[e[1] as string]!, e[2], e[3], e[4]); break; }
       case 'b': { const [, x, y, z, r] = e; this.puff(x, y + 0.4, z, 10, r * 1.6, r * 0.75, 0.35, '#ffa63a', true, 0, 2); this.puff(x, y + 0.4, z, 3, r, r * 1.5, 0.16, '#fff0c0', true); this.puff(x, y + 0.5, z, 14, r * 1.5, 1.5, 1.1, '#8d8376', false, -2, 2.5); this.puff(x, y + 0.3, z, 12, r * 2.6, 0.45, 0.9, '#7b5730', false, 16, 7); this.flash.position.set(x, y + 2, z); this.flash.intensity = 260; if (this.scarList.length >= 70) this.scarList.shift(); this.scarList.push({ x, z, r: Math.max(2.2, r * 1.15), t: 0, life: 42, yaw: Math.random() * 6.283 }); this.waves.push({ x, z, r: 0.4, maxR: Math.max(4.5, r * 2.3), t: 0 }); let bi = -1, bd = 7; this.flying.forEach((f, i) => { const d = Math.hypot(f.x - x, f.z - z); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0) this.flying.splice(bi, 1); const dd = this.cam.position.distanceTo(ps.set(x, y, z)); this.shake = Math.max(this.shake, Math.max(0, 1 - dd / 45) * 0.8); this.onFx('boom', x, y, z, r); break; }
-      case 'd': { const [, id, k, team, x, y, z, yaw, how] = e, dp = this.disp.get(id); if (k === K.Hill) { this.puff(x, y + 2, z, 40, 8, 1.6, 1.4, currentMap.bugStyle === 'indoor' ? '#c99a5b' : '#9a6238', false, 12, 6); this.onFx('boom', x, y, z, 6); break; } if (k === K.Bunker) { this.puff(x, y + 1.2, z, 24, 7.5, 1.7, 1.4, '#8d8376', false, -2, 3); this.puff(x, y + 1.2, z, 12, 7, 2.8, 0.45, '#ff9a30', true); this.puff(x, y + 0.6, z, 14, 8, 0.55, 1.0, '#c2a268', false, 16, 6); this.onFx('boom', x, y, z, 6); break; } if (isBug(k)) { this.puff(x, y + 0.6, z, k === K.Beetle ? 14 : 5, 4, k === K.Beetle ? 0.7 : 0.35, 0.5, k === K.Wasp ? '#ffd23e' : '#9be05a', false, 10, 3); this.onFx('squish', x, y, z, k === K.Beetle ? 1 : 0); } if (isVehicle(k)) { this.puff(x, y + 1, z, 22, 7, 1.8, 1.5, '#4a4640', false, -2, 3); this.puff(x, y + 1, z, 12, 7, 3, 0.45, '#ff9a30', true); this.onFx('boom', x, y, z, 6); } else if (!isBug(k)) this.onFx('crack', x, y, z); const a = Math.random() * 6.28; if (this.corpses.length < 60) this.corpses.push({ k, team, x: dp?.x ?? x, y: dp?.y ?? y, z: dp?.z ?? z, yaw: dp?.yaw ?? yaw, t: 0, vx: how === 1 ? Math.sin(a) * 5 : 0, vy: how === 1 ? 9 : 0, vz: how === 1 ? Math.cos(a) * 5 : 0, how, spin: (Math.random() - 0.5) * 12, hero: k === K.Hero }); break; }
+      case 'd': { const [, id, k, team, x, y, z, yaw, how] = e, dp = this.disp.get(id); if (k === K.Hill) { this.puff(x, y + 2, z, 40, 8, 1.6, 1.4, currentMap.bugStyle === 'indoor' ? '#c99a5b' : '#9a6238', false, 12, 6); this.onFx('boom', x, y, z, 6); break; } if (k === K.Bunker) { this.puff(x, y + 1.2, z, 24, 7.5, 1.7, 1.4, '#8d8376', false, -2, 3); this.puff(x, y + 1.2, z, 12, 7, 2.8, 0.45, '#ff9a30', true); this.puff(x, y + 0.6, z, 14, 8, 0.55, 1.0, '#c2a268', false, 16, 6); this.onFx('boom', x, y, z, 6); break; } if (isBuilding(k)) { this.puff(x, y + 1.8, z, 30, 9.5, 2.4, 1.7, '#4a4640', false, -2, 4); this.puff(x, y + 1.8, z, 18, 8.5, 3.6, 0.55, '#ff9a30', true, 0, 2.5); this.puff(x, y + 1.5, z, 6, 4.5, 3.2, 0.22, '#fff0c0', true); this.puff(x, y + 1.0, z, 16, 10, 0.7, 1.2, '#8d8376', false, 16, 7.5); this.puff(x, y + 1.2, z, 14, 9.5, 0.65, 1.15, COLORS[team] ?? '#c2a268', false, 16, 7); this.flash.position.set(x, y + 3, z); this.flash.intensity = 320; if (this.scarList.length >= 70) this.scarList.shift(); this.scarList.push({ x, z, r: 5.5, t: 0, life: 48, yaw: Math.random() * 6.283 }); this.waves.push({ x, z, r: 0.6, maxR: 10, t: 0 }); const dd = this.cam.position.distanceTo(ps.set(x, y, z)); this.shake = Math.max(this.shake, Math.max(0, 1 - dd / 55) * 0.9); this.onFx('boom', x, y, z, 7); break; } if (isBug(k)) { this.puff(x, y + 0.6, z, k === K.Beetle ? 14 : 5, 4, k === K.Beetle ? 0.7 : 0.35, 0.5, k === K.Wasp ? '#ffd23e' : '#9be05a', false, 10, 3); this.onFx('squish', x, y, z, k === K.Beetle ? 1 : 0); } if (isVehicle(k)) { this.puff(x, y + 1, z, 22, 7, 1.8, 1.5, '#4a4640', false, -2, 3); this.puff(x, y + 1, z, 12, 7, 3, 0.45, '#ff9a30', true); this.onFx('boom', x, y, z, 6); } else if (!isBug(k)) this.onFx('crack', x, y, z); const a = Math.random() * 6.28; if (this.corpses.length < 60) this.corpses.push({ k, team, x: dp?.x ?? x, y: dp?.y ?? y, z: dp?.z ?? z, yaw: dp?.yaw ?? yaw, t: 0, vx: how === 1 ? Math.sin(a) * 5 : 0, vy: how === 1 ? 9 : 0, vz: how === 1 ? Math.cos(a) * 5 : 0, how, spin: (Math.random() - 0.5) * 12, hero: k === K.Hero }); break; }
       case 'a': { const d = this.disp.get(e[1]); if (d) { d.atk = 1; this.onFx('bite', d.x, d.y, d.z); } break; }
       case 'new': if (!e[4]) this.onFx('deploy', BASES[e[3]].x, 3, 0, e[3]); break;
     }
@@ -395,7 +426,7 @@ export class View {
         if (!(Math.hypot(d.x - sl.x, d.z - sl.z) < 0.05 && Math.abs(b.yaw - sl.yaw) < 0.005)) { sl.x = d.x; sl.z = d.z; sl.yaw = b.yaw; liftArc(sl.geo.attributes.position as T.BufferAttribute, d.x, d.z, gy, b.yaw, 0.22); }
       }
       if (b.hero && b.hero.safe > 0) ring(d.x, d.z, 1.4, WHITE); if (sel.has(b.id)) ring(d.x, d.z, DEFS[b.k].r + 0.9, gold); else if (mode === 'command' && b.team === myTeam && !mine) ring(d.x, d.z, DEFS[b.k].r + 0.5, TEAM[b.team]); if (mode === 'command' && b.id === me?.id) ring(d.x, d.z, 2.4 + Math.sin(now * 5) * 0.3, WHITE);
-      const full = DEFS[b.k].hp, hurt = b.hp < full * 0.98; if (mode !== 'title' && !(mine && mode === 'play') && (hurt || sel.has(b.id)) && b.k !== K.Ant && b.k !== K.Wasp) bar(d, DEFS[b.k].h + 0.9, Math.max(0.02, Math.min(1, b.hp / full)), b.k === K.Hill ? 5 : b.k === K.Bunker ? 2.6 : isVehicle(b.k) || b.k === K.Beetle ? 2.8 : 1.3, b.team === 2 ? TEAM[2] : TEAM[b.team]);
+      const full = DEFS[b.k].hp, hurt = b.hp < full * 0.98; if (mode !== 'title' && !(mine && mode === 'play') && (hurt || sel.has(b.id)) && b.k !== K.Ant && b.k !== K.Wasp) bar(d, DEFS[b.k].h + 0.9, Math.max(0.02, Math.min(1, b.hp / full)), b.k === K.Hill ? 5 : isBuilding(b.k) ? 3.4 : b.k === K.Bunker ? 2.6 : isVehicle(b.k) || b.k === K.Beetle ? 2.8 : 1.3, b.team === 2 ? TEAM[2] : TEAM[b.team]);
       if (sp > 2.5 && !flies(b.k)) {
         if (wet(d.x, d.z)) {
           if (Math.random() < dt * (b.k === K.Tank ? 18 : 11)) this.puff(d.x + (Math.random() - 0.5) * DEFS[b.k].r * 0.9, WATER + 0.12, d.z + (Math.random() - 0.5) * DEFS[b.k].r * 0.9, b.k === K.Tank ? 2 : 1, 2.8, 0.28, 0.42, '#d6f4ff', false, 14, 2.8);

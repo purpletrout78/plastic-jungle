@@ -1,5 +1,5 @@
 /** Balance. Distances are in world units; a toy soldier is about 1.9 tall. */
-export const enum K { Rifle, Mortar, Tank, Heli, Ant, Beetle, Wasp, Hero, Hill, Bunker }
+export const enum K { Rifle, Mortar, Tank, Heli, Ant, Beetle, Wasp, Hero, Hill, Bunker, Barracks, Armory, Helipad }
 export const ARMY = ['Cobalt', 'Amber'] as const;
 export const COLORS = ['#3f86ff', '#ff9a2b', '#c6543a'] as const;
 
@@ -16,14 +16,25 @@ export const DEFS: Def[] = [
   d('Sergeant', 100, 8, 0.6, 2, 70, 0.11, 12, 3, 30),
   d('Anthill', 520, 0, 4.2, 5, 0, 9, 0, 0, 70),
   d('MG Bunker', 340, 0, 2.0, 2.2, 42, 0.14, 7.5, 2, 30),
+  d('Barracks', 520, 0, 3.1, 3.4, 0, 9, 0, 3, 60),
+  d('Armory', 720, 0, 3.4, 3.8, 0, 9, 0, 4, 100),
+  d('Helipad', 680, 0, 3.8, 2.0, 0, 9, 0, 4, 120),
 ];
-export interface Recruit { k: K; name: string; n: number; cost: number; supply: number; time: number; tip: string }
+export interface Recruit { k: K; name: string; n: number; cost: number; supply: number; time: number; req: K; tip: string }
 export const RECRUITS: Recruit[] = [
-  { k: K.Rifle, name: 'Riflemen', n: 3, cost: 55, supply: 1, time: 2.2, tip: 'Three rifles. They hold ground and bring down helicopters.' },
-  { k: K.Mortar, name: 'Mortar', n: 1, cost: 75, supply: 2, time: 3.0, tip: 'Shells groups from far away. Helpless up close.' },
-  { k: K.Tank, name: 'Tank', n: 1, cost: 150, supply: 4, time: 5.2, tip: 'Armoured. Crushes infantry and beetles, cannot hit helicopters.' },
-  { k: K.Heli, name: 'Helicopter', n: 1, cost: 190, supply: 4, time: 6.5, tip: 'Fast and out of the ants’ reach. Hunts tanks and mortars.' },
+  { k: K.Rifle, name: 'Riflemen', n: 3, cost: 55, supply: 1, time: 2.2, req: K.Barracks, tip: 'Three rifles. They hold ground and bring down helicopters.' },
+  { k: K.Mortar, name: 'Mortar', n: 1, cost: 75, supply: 2, time: 3.0, req: K.Barracks, tip: 'Shells groups from far away. Helpless up close.' },
+  { k: K.Tank, name: 'Tank', n: 1, cost: 150, supply: 4, time: 5.2, req: K.Armory, tip: 'Armoured. Crushes infantry and beetles, cannot hit helicopters.' },
+  { k: K.Heli, name: 'Helicopter', n: 1, cost: 190, supply: 4, time: 6.5, req: K.Helipad, tip: 'Fast and out of the ants’ reach. Hunts tanks and mortars.' },
 ];
+export interface BuildingDef { k: K; name: string; cost: number; key: string; tip: string }
+export const BUILDINGS: BuildingDef[] = [
+  { k: K.Barracks, name: 'Barracks', cost: 200, key: 'Z', tip: 'Unlocks Riflemen, Mortars, and buying Bazooka & Flamethrower.' },
+  { k: K.Armory, name: 'Armory', cost: 500, key: 'X', tip: 'Unlocks Tanks.' },
+  { k: K.Helipad, name: 'Helipad', cost: 750, key: 'C', tip: 'Unlocks Helicopters.' },
+];
+export const BASE_BUILD_R = 32;
+export const WEAPON_COSTS = [0, 60, 60] as const;
 export const SUPPLY: Record<number, number> = { [K.Rifle]: 1, [K.Mortar]: 2, [K.Tank]: 4, [K.Heli]: 4, [K.Bunker]: 2 };
 export const SUPPLY_CAP = 60, START_CASH = 180, INCOME = 4.2, INCOME_POINT = 1.6, TICKETS = 450, CONTROL_TIME = 20, RESPAWN = 5, CAP_R = 10;
 export const BUNKER_COST = 160, BUNKER_SUPPLY = 2, BUNKER_ARC = Math.PI / 3, BUNKER_CONTROL_R = 26, BUNKER_MAX_SECTION = 3;

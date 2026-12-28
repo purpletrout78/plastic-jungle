@@ -1,4 +1,4 @@
-import { K, DEFS, RECRUITS, SUPPLY, SUPPLY_CAP, START_CASH, INCOME, INCOME_POINT, TICKETS, CONTROL_TIME, RESPAWN, CAP_R, WEAPONS, NADE_CD, LEVELS, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC, BUNKER_CONTROL_R, BUNKER_MAX_SECTION } from './defs';
+import { K, DEFS, RECRUITS, SUPPLY, SUPPLY_CAP, START_CASH, INCOME, INCOME_POINT, TICKETS, CONTROL_TIME, RESPAWN, CAP_R, WEAPONS, NADE_CD, LEVELS, BUNKER_COST, BUNKER_SUPPLY, BUNKER_ARC, BUNKER_CONTROL_R, BUNKER_MAX_SECTION, BUILDINGS, BASE_BUILD_R, WEAPON_COSTS } from './defs';
 import { BASES, POINTS, HILLS, currentMap, setMap, ground, collide, sees, cast, near, wet, EDGE, type MapId } from './map';
 
 export interface Order { t: 'go' | 'follow'; x: number; z: number; h: number }
@@ -6,7 +6,7 @@ export interface Body {
   id: number; k: K; team: number; x: number; y: number; z: number; yaw: number; aim: number; hp: number; moving: boolean; alt: number;
   cd: number; think: number; tgt: number; ord: Order; driver: number; home: number; dead: boolean; slot: number; hero?: HeroX; wander: number;
 }
-export interface HeroX { pid: string; name: string; bot: boolean; pitch: number; w: number; down: number; safe: number; sinceHurt: number; nade: number; ride: number; sp: number; kills: number; deaths: number; bugs: number; caps: number; mag: number; strafe: number }
+export interface HeroX { pid: string; name: string; bot: boolean; pitch: number; w: number; owns: number; down: number; safe: number; sinceHurt: number; nade: number; ride: number; sp: number; kills: number; deaths: number; bugs: number; caps: number; mag: number; strafe: number }
 export interface Point { v: number; owner: number; hot: number }
 export interface Army { cash: number; tickets: number; queue: { i: number; t: number; h: number }[]; hold: number }
 export type Ev = (string | number)[];
@@ -15,6 +15,7 @@ const hyp = Math.hypot, rnd = Math.random;
 export const isBug = (k: K) => k === K.Ant || k === K.Beetle || k === K.Wasp || k === K.Hill;
 export const isVehicle = (k: K) => k === K.Tank || k === K.Heli;
 export const flies = (k: K) => k === K.Heli || k === K.Wasp;
+export const isBuilding = (k: K) => k === K.Barracks || k === K.Armory || k === K.Helipad;
 
 /** Every rule of the war, with no graphics. One browser runs it; the others are told the result. */
 export class Sim {
@@ -34,6 +35,7 @@ export class Sim {
   human(team: number) { return this.heroes(team).some((h) => !h.hero!.bot); }
   supply(team: number) { let s = 0; for (const b of this.bodies.values()) if (b.team === team) s += SUPPLY[b.k] || 0; for (const q of this.armies[team].queue) s += RECRUITS[q.i].supply * RECRUITS[q.i].n; return s; }
   owned(team: number) { return this.points.filter((p) => p.owner === team).length; }
+  hasBuilding(team: number, k: K): boolean { for (const b of this.bodies.values()) if (b.team === team && b.k === k && !b.dead) return true; return false; }
 
   private make(k: K, team: number, x: number, z: number): Body { const b: Body = { id: this.ids++, k, team, x, y: ground(x, z), z, yaw: team === 0 ? Math.PI / 2 : -Math.PI / 2, aim: 0, hp: DEFS[k].hp, moving: false, alt: k === K.Heli ? 0.5 : k === K.Wasp ? 3 : 0, cd: rnd(), think: rnd() * 0.3, tgt: 0, ord: { t: 'go', x, z, h: 0 }, driver: 0, home: -1, dead: false, slot: this.slots++ % 64, wander: 0 }; b.aim = b.yaw; this.bodies.set(b.id, b); return b; }
   spawn(k: K, team: number, x: number, z: number, h = 0) {
@@ -41,7 +43,7 @@ export class Sim {
   }
   private addHill(i: number) { const b = this.make(K.Hill, 2, HILLS[i].x, HILLS[i].z); b.home = i; b.cd = 3 + i; }
   addHero(pid: string, name: string, team: number, bot: boolean) {
-    const b = this.make(K.Hero, team, 0, 0); b.hero = { pid, name, bot, pitch: 0, w: 0, down: 0, safe: 2, sinceHurt: 9, nade: 0, ride: 0, sp: 0, kills: 0, deaths: 0, bugs: 0, caps: 0, mag: 30, strafe: 0 }; this.place(b);
+    const b = this.make(K.Hero, team, 0, 0); b.hero = { pid, name, bot, pitch: 0, w: 0, owns: 1, down: 0, safe: 2, sinceHurt: 9, nade: 0, ride: 0, sp: 0, kills: 0, deaths: 0, bugs: 0, caps: 0, mag: 30, strafe: 0 }; this.place(b);
     if (!bot) for (const u of this.bodies.values()) if (u.team === team && !u.hero && u.ord.t !== 'follow') u.ord = { t: 'follow', x: 0, z: 0, h: b.id }; return b;
   }
   removeHero(pid: string) { const b = this.byPid(pid); if (b) { this.leaveRide(b); this.bodies.delete(b.id); } }
@@ -54,8 +56,19 @@ export class Sim {
   }
 
   // ---- what a commander can do
-  buy(team: number, i: number, by = 0) { const r = RECRUITS[i], a = this.armies[team]; if (!r || this.winner >= 0) return 'no'; if (a.cash < r.cost) return 'Not enough plastic'; if (this.supply(team) + r.supply * r.n > SUPPLY_CAP) return 'Army is full'; if (a.queue.length >= 10) return 'Recruiting queue is full'; a.cash -= r.cost; a.queue.push({ i, t: r.time, h: by }); return ''; }
-  order(team: number, ids: number[] | null, t: 'go' | 'follow', x: number, z: number, h = 0) { let c = 0; for (const b of this.bodies.values()) if (b.team === team && !b.hero && !b.driver && b.k !== K.Bunker && (!ids || ids.includes(b.id))) { b.ord = { t, x: Math.max(-EDGE, Math.min(EDGE, x)), z: Math.max(-EDGE, Math.min(EDGE, z)), h }; b.tgt = 0; c++; } return c; }
+  buy(team: number, i: number, by = 0) { const r = RECRUITS[i], a = this.armies[team]; if (!r || this.winner >= 0) return 'no'; if (!this.hasBuilding(team, r.req)) return 'Build ' + DEFS[r.req].name + ' first'; if (a.cash < r.cost) return 'Not enough plastic'; if (this.supply(team) + r.supply * r.n > SUPPLY_CAP) return 'Army is full'; if (a.queue.length >= 10) return 'Recruiting queue is full'; a.cash -= r.cost; a.queue.push({ i, t: r.time, h: by }); return ''; }
+  buyWeapon(b: Body, w: number): string {
+    const h = b.hero; if (!h || this.winner >= 0 || !Number.isInteger(w) || w < 0 || w >= WEAPON_COSTS.length) return 'no';
+    if (h.owns & (1 << w)) return '';
+    if (!this.hasBuilding(b.team, K.Barracks)) return 'Build a Barracks first';
+    if (hyp(b.x - BASES[b.team].x, b.z - BASES[b.team].z) > BASE_BUILD_R) return 'Return to your base to upgrade weapons';
+    const cost = WEAPON_COSTS[w];
+    if (this.armies[b.team].cash < cost) return 'Not enough plastic';
+    this.armies[b.team].cash -= cost;
+    h.owns |= (1 << w);
+    return '';
+  }
+  order(team: number, ids: number[] | null, t: 'go' | 'follow', x: number, z: number, h = 0) { let c = 0; for (const b of this.bodies.values()) if (b.team === team && !b.hero && !b.driver && b.k !== K.Bunker && !isBuilding(b.k) && (!ids || ids.includes(b.id))) { b.ord = { t, x: Math.max(-EDGE, Math.min(EDGE, x)), z: Math.max(-EDGE, Math.min(EDGE, z)), h }; b.tgt = 0; c++; } return c; }
   bunkerSection(team: number, x: number, z: number): number {
     let best = -1, bd = BUNKER_CONTROL_R + 1e-6;
     const db = hyp(x - BASES[team].x, z - BASES[team].z);
@@ -82,7 +95,7 @@ export class Sim {
     if (this.sectionBunkers(team, sec) >= BUNKER_MAX_SECTION) return `Max ${BUNKER_MAX_SECTION} bunkers in this section`;
     for (const p of near(x, z)) if (hyp(x - p.x, z - p.z) < p.r + DEFS[K.Bunker].r + 0.6) return 'Blocked by obstacle';
     for (const b of this.bodies.values()) {
-      if ((b.k === K.Bunker || b.k === K.Hill) && !b.dead && hyp(x - b.x, z - b.z) < DEFS[b.k].r + DEFS[K.Bunker].r + 1.0) return 'Too close to another structure';
+      if ((b.k === K.Bunker || b.k === K.Hill || isBuilding(b.k)) && !b.dead && hyp(x - b.x, z - b.z) < DEFS[b.k].r + DEFS[K.Bunker].r + 1.0) return 'Too close to another structure';
     }
     if (this.armies[team].cash < BUNKER_COST) return 'Not enough plastic';
     if (this.supply(team) + BUNKER_SUPPLY > SUPPLY_CAP) return 'Army is full';
@@ -99,6 +112,33 @@ export class Sim {
     this.ev.push(['new', b.id, K.Bunker, team, 0]);
     return '';
   }
+  canPlaceBuilding(team: number, k: K, x: number, z: number): string {
+    if (this.winner >= 0) return 'no';
+    const def = BUILDINGS.find((d) => d.k === k); if (!def) return 'Invalid building';
+    if (this.hasBuilding(team, k)) return `${def.name} already built`;
+    if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > EDGE - 5 || Math.abs(z) > EDGE - 5) return 'Out of bounds';
+    if (wet(x, z)) return 'Cannot build in water';
+    const bd = hyp(x - BASES[team].x, z - BASES[team].z);
+    if (bd > BASE_BUILD_R) return 'Must be placed near your base';
+    if (bd < 7) return 'Too close to base center';
+    for (const p of near(x, z)) if (hyp(x - p.x, z - p.z) < p.r + DEFS[k].r + 0.6) return 'Blocked by obstacle';
+    for (const b of this.bodies.values()) {
+      if ((b.k === K.Bunker || b.k === K.Hill || isBuilding(b.k)) && !b.dead && hyp(x - b.x, z - b.z) < DEFS[b.k].r + DEFS[k].r + 1.0) return 'Too close to another structure';
+    }
+    if (this.armies[team].cash < def.cost) return 'Not enough plastic';
+    return '';
+  }
+  placeBuilding(team: number, k: K, x: number, z: number, yaw: number): string {
+    const err = this.canPlaceBuilding(team, k, x, z);
+    if (err) return err;
+    const def = BUILDINGS.find((d) => d.k === k)!;
+    this.armies[team].cash -= def.cost;
+    const b = this.make(k, team, x, z);
+    b.yaw = Number.isFinite(yaw) ? angle(yaw) : 0;
+    b.aim = b.yaw;
+    this.ev.push(['new', b.id, k, team, 0]);
+    return '';
+  }
   ride(b: Body) {
     const h = b.hero!; if (b.dead) return; if (h.ride) { this.leaveRide(b); return; } let best: Body | null = null, bd = 9;
     for (const u of this.bodies.values()) if (u.team === b.team && isVehicle(u.k) && !u.driver) { const d = hyp(u.x - b.x, u.z - b.z); if (d < bd) { bd = d; best = u; } }
@@ -113,7 +153,9 @@ export class Sim {
   }
   /** The shooter says which body was under the crosshair; the claim has to be close to the line fired. */
   fire(b: Body, w: number, dx: number, dy: number, dz: number, claim: number) {
-    const h = b.hero!; if (b.dead || this.winner >= 0 || ![dx, dy, dz].every(Number.isFinite)) return; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; h.safe = 0; const u = this.bodies.get(h.ride), o = this.muzzle(b);
+    const h = b.hero!; if (b.dead || this.winner >= 0 || ![dx, dy, dz].every(Number.isFinite)) return; const l = hyp(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l; const u = this.bodies.get(h.ride), o = this.muzzle(b);
+    if (w !== 9 && !u && (w === 1 || w === 2) && !h.bot && !(h.owns & (1 << w))) return;
+    h.safe = 0;
     if (w === 9) { if (h.nade > 0 || u) return; h.nade = NADE_CD - 0.1; this.throwShell(b, o, dx * 19, dy * 19 + 6.5, dz * 19, 20, 5.8, 85, 0, 'n'); return; }
     if (b.cd > 0.045) return;
     if (u) {
@@ -142,15 +184,15 @@ export class Sim {
   }
   hurt(b: Body, dmg: number, how: 'shot' | 'blast' | 'bite' | 'fire', by?: Body, fx = by?.x ?? b.x, fz = by?.z ?? b.z) {
     if (b.dead || this.winner >= 0) return; const h = b.hero; if (h && (h.safe > 0 || h.ride)) return;
-    let m = 1; if (b.k === K.Tank) m = how === 'shot' ? 0.16 : how === 'fire' ? 0.3 : how === 'bite' ? 0.45 : 1; else if (b.k === K.Bunker) m = how === 'shot' ? 0.45 : how === 'fire' ? 0.35 : how === 'bite' ? 0.5 : 1; else if (b.k === K.Beetle) m = how === 'shot' ? 0.5 : how === 'fire' ? 1.8 : 1.1; else if (b.k === K.Heli) m = how === 'shot' ? 0.6 : 1.1; else if (isBug(b.k)) m = how === 'fire' ? 2.2 : 1; if (h && !h.bot) m *= by?.hero ? (by.hero.bot ? 0.7 : 1) : 0.5;
+    let m = 1; if (b.k === K.Tank) m = how === 'shot' ? 0.16 : how === 'fire' ? 0.3 : how === 'bite' ? 0.45 : 1; else if (b.k === K.Bunker) m = how === 'shot' ? 0.45 : how === 'fire' ? 0.35 : how === 'bite' ? 0.5 : 1; else if (isBuilding(b.k)) m = how === 'shot' ? 0.45 : how === 'fire' ? 0.4 : how === 'bite' ? 0.55 : 1; else if (b.k === K.Beetle) m = how === 'shot' ? 0.5 : how === 'fire' ? 1.8 : 1.1; else if (b.k === K.Heli) m = how === 'shot' ? 0.6 : 1.1; else if (isBug(b.k)) m = how === 'fire' ? 2.2 : 1; if (h && !h.bot) m *= by?.hero ? (by.hero.bot ? 0.7 : 1) : 0.5;
     b.hp -= dmg * m; if (h) { h.sinceHurt = 0; this.ev.push(['o', b.id, fx, fz]); } if (b.driver) this.ev.push(['o', b.driver, fx, fz]);
-    if (by?.hero) this.ev.push(['h', by.id, b.hp <= 0 ? 1 : 0, b.k]); if (b.k !== K.Hill && !b.tgt && by && by.team !== b.team && this.can(b, by) && (b.k !== K.Bunker || Math.abs(angle(Math.atan2(by.x - b.x, by.z - b.z) - b.yaw)) <= BUNKER_ARC)) b.tgt = by.id; if (b.hp <= 0) this.die(b, by, how);
+    if (by?.hero) this.ev.push(['h', by.id, b.hp <= 0 ? 1 : 0, b.k]); if (b.k !== K.Hill && !isBuilding(b.k) && !b.tgt && by && by.team !== b.team && this.can(b, by) && (b.k !== K.Bunker || Math.abs(angle(Math.atan2(by.x - b.x, by.z - b.z) - b.yaw)) <= BUNKER_ARC)) b.tgt = by.id; if (b.hp <= 0) this.die(b, by, how);
   }
   private die(b: Body, by: Body | undefined, how: string) {
     const D = DEFS[b.k]; this.ev.push(['d', b.id, b.k, b.team, b.x, b.y + b.alt, b.z, b.yaw, how === 'blast' ? 1 : how === 'fire' ? 2 : 0, by?.id ?? 0]);
     if (b.team < 2) this.armies[b.team].tickets = Math.max(0, this.armies[b.team].tickets - D.tickets); if (by && by.team < 2) this.armies[by.team].cash += D.bounty; if (by?.hero) { if (isBug(b.k)) by.hero.bugs++; else by.hero.kills++; }
     if (b.driver) { const d = this.bodies.get(b.driver); if (d) { this.leaveRide(d); d.hp = Math.max(15, d.hp - 45); d.hero!.safe = 1; } }
-    if (b.hero) { b.dead = true; b.hp = 0; b.hero.down = RESPAWN; b.hero.deaths++; } else { b.dead = true; this.bodies.delete(b.id); if (b.k === K.Hill) { this.hillT[b.home] = 80; this.ev.push(['m', 'hill', by?.team ?? 2]); } }
+    if (b.hero) { b.dead = true; b.hp = 0; b.hero.down = RESPAWN; b.hero.deaths++; } else { b.dead = true; this.bodies.delete(b.id); if (b.k === K.Hill) { this.hillT[b.home] = 80; this.ev.push(['m', 'hill', by?.team ?? 2]); } else if (isBuilding(b.k)) this.ev.push(['m', 'bldg', b.k, b.team, by?.team ?? 2]); }
   }
 
   // ---- the clock
@@ -158,17 +200,33 @@ export class Sim {
     if (this.winner >= 0) return; this.t += dt; const L = LEVELS[this.level];
     this.armies.forEach((a, t) => {
       const bot = !this.human(t), n = this.owned(t); a.cash += (INCOME + INCOME_POINT * n) * dt * (bot ? L.income : 1); const q = a.queue[0];
-      if (q && (q.t -= dt) <= 0) { a.queue.shift(); const r = RECRUITS[q.i], s = BASES[t]; for (let i = 0; i < r.n; i++) { const u = this.spawn(r.k, t, s.x + (t ? -7 : 7) + rnd(), s.z + (i - (r.n - 1) / 2) * 2.4 + (rnd() - 0.5) * 8, q.h); this.ev.push(['new', u.id, r.k, t, i]); } }
+      if (q && (q.t -= dt) <= 0) {
+        a.queue.shift(); const r = RECRUITS[q.i];
+        let bldg: Body | undefined;
+        for (const b of this.bodies.values()) if (b.team === t && b.k === r.req && !b.dead) { bldg = b; break; }
+        const s = bldg || BASES[t], dirX = -s.x, dirZ = -s.z, dl = hyp(dirX, dirZ) || 1;
+        const off = DEFS[r.req].r + DEFS[r.k].r + 1.5;
+        const ox = bldg ? (dirX / dl) * off : (t ? -7 : 7), oz = bldg ? (dirZ / dl) * off : 0;
+        for (let i = 0; i < r.n; i++) {
+          const lat = (i - (r.n - 1) / 2) * (bldg ? 2.2 : 2.4);
+          const px = bldg ? s.x + ox + (-dirZ / dl) * lat + (rnd() - 0.5) * 0.8 : s.x + ox + rnd();
+          const pz = bldg ? s.z + oz + (dirX / dl) * lat + (rnd() - 0.5) * 0.8 : s.z + oz + lat + (rnd() - 0.5) * 8;
+          const u = this.spawn(r.k, t, px, pz, q.h);
+          if (!flies(r.k)) collide(u, DEFS[r.k].r);
+          u.y = ground(u.x, u.z);
+          this.ev.push(['new', u.id, r.k, t, i]);
+        }
+      }
       const foe = this.owned(1 - t); if (foe > n) a.tickets = Math.max(0, a.tickets - (foe - n) * 0.2 * dt); if (n === POINTS.length) { a.hold += dt; if (a.hold >= CONTROL_TIME) { this.total = true; this.win(t); } } else a.hold = 0; if (bot) this.command(t, dt, L.aim);
     });
     for (const t of [0, 1]) if (this.winner < 0 && this.armies[t].tickets <= 0) this.win(1 - t);
     this.points.forEach((p, i) => this.capture(p, i, dt)); this.insects(dt); const all = this.list;
-    for (const b of all) { if (b.dead && !b.hero) continue; b.cd -= dt; if (b.hero) this.heroStep(b, b.hero, dt, L.aim); else if (b.k === K.Hill) continue; else if (b.driver) { const d = this.bodies.get(b.driver); if (d) { b.x = d.x; b.z = d.z; b.aim = d.aim; b.moving = d.moving; b.alt += ((b.k === K.Heli ? 13 : 0) - b.alt) * dt * 2; } else b.driver = 0; } else this.think(b, all, dt); b.y = b.hero && !b.hero.bot ? b.y : ground(b.x, b.z); }
+    for (const b of all) { if (b.dead && !b.hero) continue; b.cd -= dt; if (b.hero) this.heroStep(b, b.hero, dt, L.aim); else if (b.k === K.Hill || isBuilding(b.k)) continue; else if (b.driver) { const d = this.bodies.get(b.driver); if (d) { b.x = d.x; b.z = d.z; b.aim = d.aim; b.moving = d.moving; b.alt += ((b.k === K.Heli ? 13 : 0) - b.alt) * dt * 2; } else b.driver = 0; } else this.think(b, all, dt); b.y = b.hero && !b.hero.bot ? b.y : ground(b.x, b.z); }
     this.spread(all); this.guns(all, dt); this.fly(dt); if (this.ev.length > 500) this.ev.splice(0, this.ev.length - 500);
   }
   private win(t: number) { this.winner = t; this.ev.push(['m', 'win', t]); }
   private capture(p: Point, i: number, dt: number) {
-    const P = POINTS[i], c = [0, 0, 0], men: Body[][] = [[], []]; for (const b of this.bodies.values()) if (!b.dead && !flies(b.k) && b.k !== K.Hill && b.k !== K.Bunker && !b.hero?.ride && hyp(b.x - P.x, b.z - P.z) < CAP_R) { c[b.team] += b.hero ? 2 : 1; if (b.hero && b.team < 2) men[b.team].push(b); }
+    const P = POINTS[i], c = [0, 0, 0], men: Body[][] = [[], []]; for (const b of this.bodies.values()) if (!b.dead && !flies(b.k) && b.k !== K.Hill && b.k !== K.Bunker && !isBuilding(b.k) && !b.hero?.ride && hyp(b.x - P.x, b.z - P.z) < CAP_R) { c[b.team] += b.hero ? 2 : 1; if (b.hero && b.team < 2) men[b.team].push(b); }
     p.hot -= dt; if (c[0] && c[1]) p.hot = 1; const was = p.owner; let v = 0; if (c[0] || c[1]) v = Math.max(-5, Math.min(5, c[0] - c[1])) * 0.032; else if (c[2] >= 2 && p.v) v = -Math.sign(p.v) * Math.min(0.07, 0.016 * c[2]);
     if (!v) return; p.hot = Math.max(p.hot, 0.5); const b4 = p.v; p.v = Math.max(-1, Math.min(1, p.v + v * dt)); if (!c[0] && !c[1] && b4 * p.v < 0) p.v = 0;
     if (p.v >= 1) p.owner = 0; else if (p.v <= -1) p.owner = 1; else if ((p.owner === 0 && p.v <= 0) || (p.owner === 1 && p.v >= 0)) p.owner = -1;
@@ -189,7 +247,7 @@ export class Sim {
     const D = DEFS[b.k]; let best = 0, bs = 1e9, eye: ReturnType<Sim['mid']> | null = null;
     for (const q of all) { if (q.team === b.team || q.dead || q.id === b.id || q.hero?.ride || (q.hero && q.hero.safe > 0) || !this.can(b, q)) continue; const d = hyp(q.x - b.x, q.z - b.z); if (d > range + DEFS[q.k].r || d < D.min) continue;
       if (b.k === K.Bunker && Math.abs(angle(Math.atan2(q.x - b.x, q.z - b.z) - b.yaw)) > BUNKER_ARC) continue;
-      let s = d; if (q.k === K.Hill) s += 60; if (b.k === K.Heli) s *= q.k === K.Tank || q.k === K.Mortar ? 0.5 : 1; else if (b.k === K.Tank) s *= q.k === K.Tank || q.k === K.Beetle ? 0.6 : 1; else if (b.k === K.Wasp) s *= q.k === K.Heli ? 0.4 : 1; else if (b.k === K.Rifle) s *= q.k === K.Tank ? 2.4 : 1; if (b.k === K.Mortar && q.k === K.Ant) s += 25; if (q.id === b.tgt) s *= 0.75;
+      let s = d; if (q.k === K.Hill) s += 60; else if (isBuilding(q.k)) s += 12; if (b.k === K.Heli) s *= q.k === K.Tank || q.k === K.Mortar ? 0.5 : 1; else if (b.k === K.Tank) s *= q.k === K.Tank || q.k === K.Beetle ? 0.6 : 1; else if (b.k === K.Wasp) s *= q.k === K.Heli ? 0.4 : 1; else if (b.k === K.Rifle) s *= q.k === K.Tank ? 2.4 : 1; if (b.k === K.Mortar && q.k === K.Ant) s += 25; if (q.id === b.tgt) s *= 0.75;
       if (s >= bs) continue; if (b.k !== K.Mortar && b.team < 2 && b.k !== K.Heli) { eye ||= { x: b.x, y: b.y + b.alt + DEFS[b.k].h * 0.8, z: b.z }; if (!sees(eye, this.mid(q))) continue; } bs = s; best = q.id; } return best;
   }
   /** Walks toward a place, sliding round whatever stands in the way. */
@@ -237,16 +295,17 @@ export class Sim {
     if ((b.think -= dt) <= 0) { b.think = 0.4; b.tgt = this.find(b, this.list, 34); if (rnd() < 0.3) h.strafe = rnd() * 2 - 1; } const q = this.bodies.get(b.tgt), live = q && !q.dead && q.team !== b.team && !q.hero?.ride ? q : undefined, a = b.ord, far = hyp(a.x - b.x, a.z - b.z);
     if (live) {
       const c = this.mid(live), o = this.muzzle(b), d = hyp(c.x - o.x, c.y - o.y, c.z - o.z); b.aim = turn(b.aim, Math.atan2(c.x - b.x, c.z - b.z), dt * 5); const close = d < 9 ? -1 : d > 24 ? 1 : 0, sx = Math.sin(b.aim), sz = Math.cos(b.aim); this.walk(b, b.x + sx * close * 4 - sz * h.strafe * 4, b.z + sz * close * 4 + sx * h.strafe * 4, 6, dt, 0.5); b.yaw = b.aim; h.pitch = Math.atan2(c.y - o.y, hyp(c.x - o.x, c.z - o.z)); if (b.cd > 0) return;
-      if (isBug(live.k) && d < 11) { h.w = 2; this.fire(b, 2, c.x - o.x, c.y - o.y, c.z - o.z, 0); return; } if ((live.k === K.Tank || live.k === K.Heli || live.k === K.Beetle) && d < 45) { h.w = 1; this.fire(b, 1, c.x - o.x, c.y - o.y + d * 0.02, c.z - o.z, 0); b.cd = 3.2; return; }
+      const hasBarracks = this.hasBuilding(b.team, K.Barracks);
+      if (hasBarracks && isBug(live.k) && d < 11) { h.w = 2; this.fire(b, 2, c.x - o.x, c.y - o.y, c.z - o.z, 0); return; } if (hasBarracks && (live.k === K.Tank || live.k === K.Heli || live.k === K.Beetle) && d < 45) { h.w = 1; this.fire(b, 1, c.x - o.x, c.y - o.y + d * 0.02, c.z - o.z, 0); b.cd = 3.2; return; }
       h.w = 0; if (--h.mag < 0) { h.mag = 24; b.cd = 1.8; return; } const e = rnd() < aim ? 0 : 0.09 * d; this.fire(b, 0, c.x - o.x + (rnd() - 0.5) * e, c.y - o.y + (rnd() - 0.5) * e, c.z - o.z + (rnd() - 0.5) * e, 0); b.cd = 0.16;
     } else { b.moving = false; if (far > 4) this.walk(b, a.x, a.z, 7.6, dt, 3); b.aim = turn(b.aim, b.yaw, dt * 6); h.pitch = 0; }
   }
   private spread(all: Body[]) {
-    for (let i = 0; i < all.length; i++) { const a = all[i]; if (a.dead || a.hero || a.k === K.Hill || a.k === K.Bunker || a.driver) continue; const A = DEFS[a.k], fa = flies(a.k); for (let j = 0; j < all.length; j++) { const b = all[j]; if (i === j || b.dead || b.hero?.ride || flies(b.k) !== fa) continue; const dx = a.x - b.x, dz = a.z - b.z, m = A.r + DEFS[b.k].r + 0.15; if (Math.abs(dx) > m || Math.abs(dz) > m) continue; const d = hyp(dx, dz) || 0.1; if (d < m) { const heavy = DEFS[b.k].r > A.r * 1.5 ? 0.9 : DEFS[b.k].r * 1.5 < A.r ? 0.08 : 0.45, f = ((m - d) / d) * heavy; a.x += (dx + 0.01) * f; a.z += (dz + 0.01) * f; } } if (!fa) collide(a, A.r); }
+    for (let i = 0; i < all.length; i++) { const a = all[i]; if (a.dead || a.hero || a.k === K.Hill || a.k === K.Bunker || isBuilding(a.k) || a.driver) continue; const A = DEFS[a.k], fa = flies(a.k); for (let j = 0; j < all.length; j++) { const b = all[j]; if (i === j || b.dead || b.hero?.ride || flies(b.k) !== fa) continue; const dx = a.x - b.x, dz = a.z - b.z, m = A.r + DEFS[b.k].r + 0.15; if (Math.abs(dx) > m || Math.abs(dz) > m) continue; const d = hyp(dx, dz) || 0.1; if (d < m) { const heavy = DEFS[b.k].r > A.r * 1.5 ? 0.9 : DEFS[b.k].r * 1.5 < A.r ? 0.08 : 0.45, f = ((m - d) / d) * heavy; a.x += (dx + 0.01) * f; a.z += (dz + 0.01) * f; } } if (!fa) collide(a, A.r); }
   }
   private gunT = [0, 0];
   /** Each base has a bunker gun, so nobody is shot the moment they return. */
-  private guns(all: Body[], dt: number) { for (const t of [0, 1]) { if ((this.gunT[t] -= dt) > 0) continue; this.gunT[t] = 0.16; const B = BASES[t]; let best: Body | null = null, bd = 31; for (const q of all) { if (q.team === t || q.dead || q.hero?.ride) continue; const d = hyp(q.x - B.x, q.z - B.z); if (d < bd) { bd = d; best = q; } } if (best) { const c = this.mid(best); this.ev.push(['g', t, c.x, c.y, c.z]); this.hurt(best, best.k === K.Tank ? 45 : 12, 'shot'); } } for (const q of all) if (q.team < 2 && !q.dead && !q.hero && hyp(q.x - BASES[q.team].x, q.z - BASES[q.team].z) < 16) q.hp = Math.min(DEFS[q.k].hp, q.hp + DEFS[q.k].hp * 0.06 * dt); }
+  private guns(all: Body[], dt: number) { for (const t of [0, 1]) { if ((this.gunT[t] -= dt) > 0) continue; this.gunT[t] = 0.16; const B = BASES[t]; let best: Body | null = null, bd = 31; for (const q of all) { if (q.team === t || q.dead || q.hero?.ride) continue; const d = hyp(q.x - B.x, q.z - B.z); if (d < bd) { bd = d; best = q; } } if (best) { const c = this.mid(best); this.ev.push(['g', t, c.x, c.y, c.z]); this.hurt(best, best.k === K.Tank ? 45 : 12, 'shot'); } } for (const q of all) if (q.team < 2 && !q.dead && !q.hero && !isBuilding(q.k) && hyp(q.x - BASES[q.team].x, q.z - BASES[q.team].z) < 16) q.hp = Math.min(DEFS[q.k].hp, q.hp + DEFS[q.k].hp * 0.06 * dt); }
   private fly(dt: number) {
     this.shells = this.shells.filter((s) => {
       s.t -= dt; s.arm -= dt; const n = Math.max(1, Math.ceil((hyp(s.vx, s.vy, s.vz) * dt) / 0.9)), h = dt / n;
@@ -256,9 +315,23 @@ export class Sim {
   // ---- the bot commander: buys a mixed army, splits it between the best two targets
   private command(t: number, dt: number, aim: number) {
     const B = this.bot[t], a = this.armies[t];
-    const mobile = this.list.filter((b) => b.team === t && !b.hero && b.k !== K.Bunker).length;
+    const mobile = this.list.filter((b) => b.team === t && !b.hero && b.k !== K.Bunker && !isBuilding(b.k)).length;
     const foeBase = BASES[1 - t];
-    const wantBunker = (B.bunker -= dt) <= 0 && mobile >= 5 && this.supply(t) + BUNKER_SUPPLY <= SUPPLY_CAP;
+    const needK: K | null = !this.hasBuilding(t, K.Barracks) ? K.Barracks : !this.hasBuilding(t, K.Armory) && mobile >= 5 ? K.Armory : !this.hasBuilding(t, K.Helipad) && mobile >= 8 ? K.Helipad : null;
+    let savingForBuild = false;
+    if (needK !== null) {
+      const def = BUILDINGS.find((d) => d.k === needK)!;
+      if (a.cash >= def.cost) {
+        const C = BASES[t], baseYaw = Math.atan2(foeBase.x - C.x, foeBase.z - C.z);
+        placedBuild: for (const dist of [16, 21, 26, 12]) for (const da of [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.8, -1.8, 2.3, -2.3]) {
+          const ang = baseYaw + da, px = C.x + Math.sin(ang) * dist, pz = C.z + Math.cos(ang) * dist;
+          if (!this.placeBuilding(t, needK, px, pz, baseYaw)) break placedBuild;
+        }
+      } else if (needK === K.Barracks || (needK === K.Armory && mobile >= 7) || (needK === K.Helipad && mobile >= 11)) {
+        savingForBuild = true;
+      }
+    }
+    const wantBunker = !savingForBuild && (B.bunker -= dt) <= 0 && mobile >= 5 && this.supply(t) + BUNKER_SUPPLY <= SUPPLY_CAP;
     let savingForBunker = false;
     if (wantBunker) {
       const secs = POINTS.map((_, i) => i).filter((i) => this.points[i].owner === t && this.sectionBunkers(t, i) < BUNKER_MAX_SECTION).sort((x, y) => hyp(POINTS[x].x - foeBase.x, POINTS[x].z - foeBase.z) - hyp(POINTS[y].x - foeBase.x, POINTS[y].z - foeBase.z));
@@ -278,17 +351,27 @@ export class Sim {
         } else savingForBunker = true;
       } else B.bunker = 12;
     }
-    if (!savingForBunker && (B.buy -= dt) <= 0) {
-      B.buy = 0.8; const mine = this.list.filter((b) => b.team === t), foe = this.list.filter((b) => b.team === 1 - t), n = (l: Body[], k: K) => l.filter((b) => b.k === k).length; let i = [0, 0, 1, 0, 2, 0, 3, 2, 1][B.n % 9]; if (n(mine, K.Rifle) < 3 && this.bot[t].n % 2) i = 0; else if (n(foe, K.Heli) > 1 && n(mine, K.Rifle) < 11) i = 0; if (!this.buy(t, i)) B.n++; else if (this.supply(t) + RECRUITS[i].supply * RECRUITS[i].n > SUPPLY_CAP) B.n++;
+    if (!savingForBuild && !savingForBunker && (B.buy -= dt) <= 0) {
+      B.buy = 0.8; const mineAll = this.list.filter((b) => b.team === t), foe = this.list.filter((b) => b.team === 1 - t), n = (l: Body[], k: K) => l.filter((b) => b.k === k).length;
+      const plan = [0, 0, 1, 0, 2, 0, 3, 2, 1];
+      for (let tries = 0; tries < plan.length; tries++) {
+        let i = plan[B.n % plan.length];
+        if (n(mineAll, K.Rifle) < 3 && B.n % 2) i = 0;
+        else if (n(foe, K.Heli) > 1 && n(mineAll, K.Rifle) < 11) i = 0;
+        if (!this.hasBuilding(t, RECRUITS[i].req)) { B.n++; continue; }
+        if (!this.buy(t, i)) B.n++;
+        else if (this.supply(t) + RECRUITS[i].supply * RECRUITS[i].n > SUPPLY_CAP) B.n++;
+        break;
+      }
     }
-    if ((B.ord -= dt) > 0) return; B.ord = 6 - aim * 5; const mine = this.list.filter((b) => b.team === t && !b.hero && b.k !== K.Bunker); const hero = this.heroes(t)[0], c = { x: 0, z: 0 }; for (const m of mine.length ? mine : hero ? [hero] : []) { c.x += m.x / Math.max(1, mine.length); c.z += m.z / Math.max(1, mine.length); }
+    if ((B.ord -= dt) > 0) return; B.ord = 6 - aim * 5; const mine = this.list.filter((b) => b.team === t && !b.hero && b.k !== K.Bunker && !isBuilding(b.k)); const hero = this.heroes(t)[0], c = { x: 0, z: 0 }; for (const m of mine.length ? mine : hero ? [hero] : []) { c.x += m.x / Math.max(1, mine.length); c.z += m.z / Math.max(1, mine.length); }
     const score = (i: number) => { const P = POINTS[i], foes = this.list.filter((b) => b.team === 1 - t && !b.dead && hyp(b.x - P.x, b.z - P.z) < 22).length; return hyp(P.x - c.x, P.z - c.z) * 0.5 + hyp(P.x - BASES[t].x, P.z - BASES[t].z) * 0.35 + foes * 1.5 - (this.points[i].owner === t ? -30 : 0) - (this.points[i].owner === t && foes ? 35 : 0); };
     const order = POINTS.map((_, i) => i).sort((x, y) => score(x) - score(y)), [p, q] = order; mine.forEach((m, i) => { const P = POINTS[mine.length > 7 && i % 5 < 2 ? q : p]; if (hyp(m.ord.x - P.x, m.ord.z - P.z) > 1) m.ord = { t: 'go', x: P.x, z: P.z, h: 0 }; }); if (hero?.hero!.bot) { const P = POINTS[p]; hero.ord = { t: 'go', x: P.x + (t ? 3 : -3), z: P.z, h: 0 }; }
   }
 
   // ---- sending the war to other browsers
   snapshot(ev: Ev[]) {
-    const r = Math.round, b: number[] = [], h: unknown[] = []; for (const q of this.bodies.values()) { b.push(q.id, q.k, q.team, r(q.x * 10), r(q.z * 10), r(q.alt * 10), r(q.yaw * 50), r(q.aim * 50), r(q.hp), (q.moving ? 1 : 0) | (q.dead ? 2 : 0) | (q.ord.t === 'follow' ? 4 : 0) | (q.driver ? 8 : 0)); if (q.hero) { const x = q.hero; h.push([q.id, x.pid, x.name, x.bot ? 1 : 0, r(q.y * 10), r(x.pitch * 50), x.w, r(Math.max(0, x.down) * 10), x.safe > 0 ? 1 : 0, r(Math.max(0, x.nade) * 10), x.ride, x.sp, x.kills, x.deaths, x.bugs, x.caps]); } }
+    const r = Math.round, b: number[] = [], h: unknown[] = []; for (const q of this.bodies.values()) { b.push(q.id, q.k, q.team, r(q.x * 10), r(q.z * 10), r(q.alt * 10), r(q.yaw * 50), r(q.aim * 50), r(q.hp), (q.moving ? 1 : 0) | (q.dead ? 2 : 0) | (q.ord.t === 'follow' ? 4 : 0) | (q.driver ? 8 : 0)); if (q.hero) { const x = q.hero; h.push([q.id, x.pid, x.name, x.bot ? 1 : 0, r(q.y * 10), r(x.pitch * 50), x.w, r(Math.max(0, x.down) * 10), x.safe > 0 ? 1 : 0, r(Math.max(0, x.nade) * 10), x.ride, x.sp, x.kills, x.deaths, x.bugs, x.caps, x.owns]); } }
     return { t: 's', n: ++this.snapN, c: r(this.t * 10), m: this.mapId, b, h, p: this.points.flatMap((p) => [r(p.v * 100), p.owner, p.hot > 0 ? 1 : 0]), a: this.armies.map((a) => [r(a.cash), r(a.tickets * 10), r(a.hold * 10), a.queue.map((q) => [q.i, r(q.t * 10)])]), w: this.winner, tc: this.total ? 1 : 0, l: this.level, e: ev.map((e) => e.map((v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 20) / 20 : v))) };
   }
   /** Keeps enough of the war that this browser could carry it on if the host vanished. */
@@ -300,7 +383,7 @@ export class Sim {
     this.t = s.c / 10; this.winner = s.w; this.total = !!s.tc; this.level = s.l; const seen = new Set<number>();
     for (let i = 0; i + 9 < s.b.length; i += 10) { const [id, k, team, x, z, alt, yaw, aim, hp, f] = s.b.slice(i, i + 10); seen.add(id); let q = this.bodies.get(id); if (!q || q.k !== k) { q = this.make(k, team, x / 10, z / 10); this.bodies.delete(q.id); q.id = id; this.bodies.set(id, q); if (k === K.Hill) q.home = HILLS.findIndex((h) => hyp(h.x - q!.x, h.z - q!.z) < 3); else if (team === 2) q.home = 0; } this.ids = Math.max(this.ids, id + 1); q.team = team; q.x = x / 10; q.z = z / 10; q.alt = alt / 10; q.y = ground(q.x, q.z); q.yaw = yaw / 50; q.aim = aim / 50; q.hp = hp; q.moving = !!(f & 1); q.dead = !!(f & 2); if (f & 4) q.ord.t = 'follow'; else q.ord.t = 'go'; q.driver = f & 8 ? q.driver || -1 : 0; }
     for (const id of [...this.bodies.keys()]) if (!seen.has(id)) this.bodies.delete(id);
-    for (const r of s.h as any[][]) { const q = this.bodies.get(r[0]); if (!q) continue; q.y = r[4] / 10; q.hero = { pid: r[1], name: String(r[2]).slice(0, 20), bot: !!r[3], pitch: r[5] / 50, w: r[6], down: r[7] / 10, safe: r[8], sinceHurt: 0, nade: r[9] / 10, ride: r[10], sp: r[11], kills: r[12], deaths: r[13], bugs: r[14], caps: r[15], mag: 30, strafe: 0 }; const u = this.bodies.get(r[10]); if (u) u.driver = q.id; if (r[1] === me) for (const b of this.bodies.values()) if (b.ord.t === 'follow' && b.team === q.team) b.ord.h = q.id; }
+    for (const r of s.h as any[][]) { const q = this.bodies.get(r[0]); if (!q) continue; q.y = r[4] / 10; q.hero = { pid: r[1], name: String(r[2]).slice(0, 20), bot: !!r[3], pitch: r[5] / 50, w: r[6], owns: typeof r[16] === 'number' ? r[16] : 1, down: r[7] / 10, safe: r[8], sinceHurt: 0, nade: r[9] / 10, ride: r[10], sp: r[11], kills: r[12], deaths: r[13], bugs: r[14], caps: r[15], mag: 30, strafe: 0 }; const u = this.bodies.get(r[10]); if (u) u.driver = q.id; if (r[1] === me) for (const b of this.bodies.values()) if (b.ord.t === 'follow' && b.team === q.team) b.ord.h = q.id; }
     this.points.forEach((p, i) => { p.v = s.p[i * 3] / 100; p.owner = s.p[i * 3 + 1]; p.hot = s.p[i * 3 + 2]; }); this.armies.forEach((a, i) => { const r = s.a[i] as any[]; a.cash = r[0]; a.tickets = r[1] / 10; a.hold = r[2] / 10; a.queue = r[3].map((q: number[]) => ({ i: q[0], t: q[1] / 10, h: 0 })); });
   }
   /** The host has gone: drop everyone else and carry on with bots. */
