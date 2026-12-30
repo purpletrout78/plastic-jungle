@@ -1,4 +1,7 @@
-import { SimplePool, finalizeEvent, generateSecretKey, type Event } from 'nostr-tools';
+import type { SimplePool, Event } from 'nostr-tools';
+
+/** Only people who look for a server download this. */
+const nostr = () => import('nostr-tools');
 
 const RELAYS = [
   'wss://relay.damus.io',
@@ -46,7 +49,7 @@ const hexToBytes = (hex: string): Uint8Array => {
   return out;
 };
 
-function loadSecretKey(): Uint8Array {
+function loadSecretKey(generateSecretKey: () => Uint8Array): Uint8Array {
   try {
     const saved = localStorage.getItem(SK_STORAGE_KEY);
     if (saved && /^[0-9a-f]{64}$/i.test(saved)) return hexToBytes(saved);
@@ -83,8 +86,8 @@ const tagValue = (tags: string[][], key: string): string =>
 
 /** Public server directory backed by decentralized relay events with Plastic Jungle-specific tags. */
 export class LobbyDirectory {
-  private pool = new SimplePool();
-  private sk = loadSecretKey();
+  private kit: Promise<{ pool: SimplePool; sk: Uint8Array; sign: typeof import('nostr-tools').finalizeEvent }> | null = null;
+  private open() { return (this.kit ??= nostr().then((n) => ({ pool: new n.SimplePool(), sk: loadSecretKey(n.generateSecretKey), sign: n.finalizeEvent })).catch((e) => { this.kit = null; throw e; })); }
 
   async announce(info: LobbyAnnounce): Promise<void> {
     const roomCode = info.roomCode.trim().toUpperCase();
@@ -106,16 +109,17 @@ export class LobbyDirectory {
         ['status', info.status],
       ];
       if (info.map) tags.push(['map', info.map]);
-      const event = finalizeEvent(
+      const { pool, sk, sign } = await this.open();
+      const event = sign(
         {
           kind: LOBBY_KIND,
           created_at: Math.floor(Date.now() / 1000),
           tags,
           content: `Plastic Jungle server "${name}" (${players}/${maxPlayers}) [${info.status}]`,
         },
-        this.sk,
+        sk,
       );
-      await raceTimeout(Promise.allSettled(this.pool.publish(RELAYS, event)), ANNOUNCE_TIMEOUT_MS, []);
+      await raceTimeout(Promise.allSettled(pool.publish(RELAYS, event)), ANNOUNCE_TIMEOUT_MS, []);
     } catch {
       // Silently ignore relay failures so hosting is never blocked
     }
@@ -124,7 +128,8 @@ export class LobbyDirectory {
   async fetch(excludeRoomCode?: string): Promise<PublicLobby[]> {
     let events: Event[] = [];
     try {
-      const query = this.pool
+      const { pool } = await this.open();
+      const query = pool
         .querySync(
           RELAYS,
           {
@@ -193,7 +198,7 @@ export class LobbyDirectory {
 
   close(): void {
     try {
-      this.pool.close(RELAYS);
+      void this.kit?.then((k) => k.pool.close(RELAYS)).catch(() => {});
     } catch {
       // Ignore close errors
     }

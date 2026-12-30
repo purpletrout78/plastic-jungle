@@ -1,4 +1,4 @@
-import { Peer, type DataConnection } from 'peerjs';
+import type { Peer, DataConnection } from 'peerjs';
 
 const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', PRE = 'plasticjungle-v1-', OPEN_ROOMS = 6;
 export const makeCode = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => ABC[b % ABC.length]).join('');
@@ -12,7 +12,7 @@ export class Net {
   onJoin = (_id: string, _name: string) => {}; onLeave = (_id: string) => {}; onMsg = (_id: string, _m: any) => {}; onLost = () => {};
   get count() { return this.conns.size; }
   get guests() { return [...this.conns.keys()]; }
-  private open(id?: string) { return new Promise<Peer>((ok, no) => { const p = id ? new Peer(PRE + id, opts()) : new Peer(opts()), t = setTimeout(() => { p.destroy(); no(new Error('timeout')); }, 9000); p.once('open', () => { clearTimeout(t); ok(p); }); p.once('error', (e: any) => { clearTimeout(t); p.destroy(); no(e); }); }); }
+  private async open(id?: string) { const { Peer } = await import('peerjs'); return new Promise<Peer>((ok, no) => { const p = id ? new Peer(PRE + id, opts()) : new Peer(opts()), t = setTimeout(() => { p.destroy(); no(new Error('timeout')); }, 9000); p.once('open', () => { clearTimeout(t); ok(p); }); p.once('error', (e: any) => { clearTimeout(t); p.destroy(); no(e); }); }); }
   /** Opens a room. A public room takes one of a few known names, so Quick match can find it without a server of ours. */
   async host(publicRoom: boolean) {
     const gen = ++this.gen; this.shut(); let p: Peer | null = null, code = ''; const tries = publicRoom ? Array.from({ length: OPEN_ROOMS }, (_, i) => 'OPEN' + (i + 1)) : [makeCode(), makeCode()];
@@ -25,7 +25,7 @@ export class Net {
     const gone = () => { if (this.conns.get(id) === c) { this.conns.delete(id); this.onLeave(id); c.close(); } }; this.gones.set(c, gone); c.on('close', gone); c.on('error', gone); c.on('iceStateChanged', (s) => { if (s === 'failed' || s === 'closed') gone(); });
   }
   /** Resolves once the host has let us in. */
-  async join(code: string, name: string, wait = 12000) {
+  async join(code: string, name: string, wait = 20000) {
     const gen = ++this.gen; this.shut(); const p = this.peer = await this.open(); if (gen !== this.gen) { p.destroy(); throw new Error('cancelled'); } await this.dial(p, code, name, wait, gen);
   }
   private dial(p: Peer, code: string, name: string, wait: number, gen: number) {
@@ -37,8 +37,8 @@ export class Net {
   async quick(name: string) { const gen = ++this.gen; this.shut(); const p = this.peer = await this.open(); for (let i = 1; i <= OPEN_ROOMS; i++) { if (gen !== this.gen) { p.destroy(); throw new Error('cancelled'); } try { await this.dial(p, 'OPEN' + i, name, 4500, gen); return true; } catch { /* empty room: try the next */ } } return false; }
   send(m: unknown, id?: string) { const s = JSON.stringify(m); for (const [k, c] of this.conns) if ((!id || k === id) && c.open && (c.dataChannel?.bufferedAmount ?? 0) < 300000) c.send(s); }
   private gones = new WeakMap<DataConnection, () => void>();
-  /** Once a second, hidden tab or not: say we are here, and drop anyone silent for eight seconds. */
-  tick() { this.rate.clear(); this.send({ t: 'k' }); const now = performance.now(), slept = now - this.checked > 3000; this.checked = now; for (const [id, c] of [...this.conns]) { if (slept) this.heard.set(id, now); else if (now - (this.heard.get(id) ?? now) > 8000) this.gones.get(c)?.(); } }
+  /** Once a second, hidden tab or not: say we are here, and drop anyone silent for twelve seconds. */
+  tick() { this.rate.clear(); this.send({ t: 'k' }); const now = performance.now(), slept = now - this.checked > 3000; this.checked = now; for (const [id, c] of [...this.conns]) { if (slept) this.heard.set(id, now); else if (now - (this.heard.get(id) ?? now) > 12000) this.gones.get(c)?.(); } }
   bye() { this.send({ t: 'bye' }); }
   get self() { return this.peer?.id || 'me'; }
   private shut() { if (this.conns.size) this.bye(); const p = this.peer; this.peer = null; const cs = [...this.conns.values()]; this.conns.clear(); this.heard.clear(); setTimeout(() => { cs.forEach((c) => c.close()); p?.destroy(); }, cs.length ? 250 : 0); this.role = 'solo'; this.code = ''; }
