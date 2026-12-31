@@ -1,0 +1,3 @@
+// How long a last-toy match really takes: npx vite-node tools/last-test.ts
+import { Sim } from '../src/sim'; import { setMap } from '../src/map';
+for (let L = 0; L < 3; L++) { const o: string[] = []; let won = 0; for (let n = 0; n < 8; n++) { const m = ['garden', 'kitchen', 'desk'][n % 3] as any; setMap(m); const s = new Sim(L, m, 'last'), h = s.addHero('me', 'Me', 0, false); s.staff(); while (s.winner < 0 && s.t < 400) { if (!h.dead) s.rules!.bot(h, h.hero!, 1 / 30, 0.25); s.step(1 / 30); s.ev.length = 0; } if (s.rules!.champ === h.id) won++; o.push(`${s.t.toFixed(0)}s #${h.hero!.place || 1}`); } console.log(L, 'won', won, o.join('  ')); }

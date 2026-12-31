@@ -1,9 +1,9 @@
 import { chromium } from 'playwright';
 const url = process.argv[2] || 'http://localhost:5210/?qa', out = process.argv[3] || '.';
-const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: { width: 1440, height: 810 } });
+const b = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-angle=' + (process.platform === 'win32' ? 'd3d11' : 'gl'), '--enable-gpu', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: { width: 1440, height: 810 } });
 p.on('pageerror', (e) => console.log('ERR', e.message, (e.stack || '').split('\n')[1])); p.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(m.type(), m.text().slice(0, 300)));
-await p.goto(url); await p.waitForSelector('text=Against bots'); await p.waitForTimeout(1500); await p.screenshot({ path: out + '/1-title.png' });
-await p.click('text=Against bots'); await p.waitForTimeout(1500); await p.screenshot({ path: out + '/2-spawn.png' });
+await p.goto(url); await p.waitForFunction(() => document.querySelector('button.huge') && !document.querySelector('#boot')); await p.waitForTimeout(1500); await p.screenshot({ path: out + '/1-title.png' });
+for (const [s, t] of [['button.huge', 900], ['.modes button:nth-child(6)', 400], ['.carousel .go', 900], ['button.go', 0]]) { await p.click(s); await p.waitForTimeout(t); } await p.waitForTimeout(1500); await p.screenshot({ path: out + '/2-spawn.png' });
 await p.evaluate(() => { const s = qa.sim; s.armies[0].cash = 900; }); for (const k of ['4', '6', '7', '5']) await p.keyboard.press(k); await p.keyboard.down('w'); await p.waitForTimeout(3500); await p.keyboard.up('w'); await p.screenshot({ path: out + '/3-run.png' });
 const tp = (x, z, yaw, sec = 0, pitch = -0.08) => p.evaluate(([x, z, yaw, sec, pitch]) => { qa.step(sec); const h = qa.sim.byPid('me'); h.hp = 100; h.dead = false; h.x = x; h.z = z; qa.me.x = x; qa.me.z = z; qa.me.yaw = yaw; qa.me.pitch = pitch; }, [x, z, yaw, sec, pitch]);
 await tp(-48, -38, 1.9, 25); await p.waitForTimeout(700); await p.mouse.down(); await p.waitForTimeout(350); await p.screenshot({ path: out + '/4-fight.png' }); await p.mouse.up();
