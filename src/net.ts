@@ -1,6 +1,6 @@
 import type { Peer, DataConnection } from 'peerjs';
 
-const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', PRE = 'plasticjungle-v1-', OPEN_ROOMS = 6;
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', PRE = 'plasticjungle-modes1-', OPEN_ROOMS = 6;
 export const makeCode = () => [...crypto.getRandomValues(new Uint8Array(6))].map((b) => ABC[b % ABC.length]).join('');
 const local = new URLSearchParams(location.search).get('peer'); // ?peer=localhost:9000 points tests at a broker of their own
 const opts = () => { const base: any = { debug: 0, config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] } }; if (local) { const [host, port] = local.split(':'); Object.assign(base, { host, port: +port, path: '/', secure: false }); } return base; };

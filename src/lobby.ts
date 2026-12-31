@@ -10,8 +10,8 @@ const RELAYS = [
   'wss://relay.snort.social',
 ];
 const LOBBY_KIND = 42;
-const GAME_TAG = 'plastic-jungle';
-const LOBBY_TAG = 'plastic-jungle-lobby';
+const GAME_TAG = 'plastic-jungle-modes1';
+const LOBBY_TAG = 'plastic-jungle-modes1-lobby';
 const SK_STORAGE_KEY = 'pj-lobby-sk';
 const ROOM_CODE_RE = /^[A-Z0-9]{4,8}$/;
 const WINDOW_SECONDS = 240;

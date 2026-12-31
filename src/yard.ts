@@ -1,0 +1,74 @@
+import * as T from 'three';
+import { P, join, slab, box, tube, ball } from './models';
+import { propLook, chain } from './toy';
+import { rng } from './map';
+
+/** What stands beyond the lawn: the family's house, the neighbours', trees, a washing line and a shed. Only for the eye. */
+const HP = Math.PI / 2;
+function house(wall: string, roof: string, trimC: string, door: string, seed: number) {
+  const g: T.BufferGeometry[] = [], r = rng(seed), W = 250, H = 150, D = 90;
+  for (let i = 0; i < 20; i++) { const c = new T.Color(wall).multiplyScalar(0.94 + r() * 0.1); g.push(P(slab(W, H / 20 + 0.2, D, 0.7), '#' + c.getHexString(), [0, (i + 0.5) * (H / 20), -D / 2], [0.012, 0, 0])); }
+  const sh = new T.Shape(); sh.moveTo(-W / 2 - 14, 0); sh.lineTo(W / 2 + 14, 0); sh.lineTo(W / 2 - 34, 82); sh.lineTo(-W / 2 + 34, 82); // hipped roof, laid in rows of shingles
+  for (let i = 0; i < 13; i++) { const t = i / 13, w = W + 28 - t * 96, c = new T.Color(roof).multiplyScalar(0.82 + r() * 0.3); g.push(P(slab(w, 1.6, 10.5, 0.5), '#' + c.getHexString(), [0, H + 2 + t * 74, 9 - t * 54], [0.94, 0, 0])); for (let k = 0; k < 14; k++) if (r() < 0.5) g.push(P(slab(w / 14 - 1, 1.9, 10.6, 0.5), '#' + new T.Color(roof).multiplyScalar(0.72 + r() * 0.5).getHexString(), [(k - 6.5) * (w / 14), H + 2.2 + t * 74, 9.3 - t * 54], [0.94, 0, 0])); }
+  g.push(P(slab(W + 34, 7, 7, 1.4), trimC, [0, H + 1, 13])); for (const s of [-1, 1]) g.push(P(slab(8, H, 5, 1), trimC, [s * (W / 2 - 3), H / 2, 1]), P(tube(2.6, 2.6, H, 10), trimC, [s * (W / 2 + 5), H / 2, 5]));
+  g.push(P(slab(24, 46, 20, 1), '#a5543c', [W * 0.27, H + 74, -40]), P(slab(29, 6, 25, 1), '#d8cbb4', [W * 0.27, H + 98, -40]));
+  const win = (x: number, y: number, w: number, h: number) => { g.push(P(slab(w + 9, h + 9, 4, 1), trimC, [x, y, 1]), P(slab(w + 15, 5, 9, 1), trimC, [x, y - h / 2 - 5, 3]), P(box(w, h, 1), '#5f8fae', [x, y, 3]), P(box(w * 0.42, h * 0.94, 0.6), '#a9cfe0', [x - w * 0.24, y, 3.5]), P(slab(2, h, 2, 0.4), trimC, [x, y, 4]), P(slab(w, 2, 2, 0.4), trimC, [x, y + h * 0.05, 4])); for (const s of [-1, 1]) { g.push(P(slab(w * 0.42, h + 7, 2.4, 0.8), door, [x + s * (w * 0.74 + 3), y, 2.5])); for (let i = 0; i < 9; i++) g.push(P(slab(w * 0.34, 2, 1, 0.3), door, [x + s * (w * 0.74 + 3), y + (i - 4) * (h / 9.5), 4.2], [0.5, 0, 0])); } };
+  for (const x of [-84, 0, 84]) win(x, 116, 30, 40); win(-84, 46, 34, 44); win(78, 46, 34, 44);
+  g.push(P(slab(38, 80, 5, 1.4), trimC, [0, 40, 2]), P(slab(30, 74, 5, 1), door, [0, 37, 4]), P(box(20, 24, 1), '#8fb9cc', [0, 55, 7]), P(ball(1.8, 10), '#ffc638', [11, 34, 8]), P(slab(96, 4, 40, 1), trimC, [0, 86, 20], [0.12, 0, 0]), P(slab(92, 6, 42, 1), '#a9845c', [0, 3, 20])); for (const s of [-1, 1]) g.push(P(slab(5, 84, 5, 0.8), trimC, [s * 43, 43, 38])); return join(...g);
+}
+/** An old garden tree: a forked trunk under clouds of leaves. */
+function tree(seed: number, tall: number) {
+  const r = rng(seed), wood: T.BufferGeometry[] = [], tops: [T.Vector3, number][] = [], up = new T.Vector3(0, 1, 0), limb = (a: T.Vector3, b: T.Vector3, ra: number, rb: number) => { const d = b.clone().sub(a), q = new T.Quaternion().setFromUnitVectors(up, d.clone().normalize()), e = new T.Euler().setFromQuaternion(q), m = a.clone().add(b).multiplyScalar(0.5), g = tube(rb, ra, d.length() * 1.04, 9), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const k = 0.9 + r() * 0.2; p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k); } wood.push(P(g, r() < 0.5 ? '#7a5b3d' : '#6a4d33', [m.x, m.y, m.z], [e.x, e.y, e.z])); };
+  const grow = (a: T.Vector3, dir: T.Vector3, len: number, rad: number, n: number) => { const b = a.clone().addScaledVector(dir, len); limb(a, b, rad, rad * 0.68); if (n === 0) { tops.push([b, 17 + r() * 13]); return; } for (let i = 0; i < 3; i++) { const an = i * 2.1 + r() * 1.2, d = dir.clone().multiplyScalar(0.8).add(new T.Vector3(Math.sin(an) * 0.75, 0.25, Math.cos(an) * 0.75)).normalize(); grow(b, d, len * (0.62 + r() * 0.2), rad * 0.62, n - 1); } };
+  grow(new T.Vector3(0, -6, 0), new T.Vector3(0.05, 1, 0.02).normalize(), tall, tall * 0.15, 3); const pos: number[] = [], nor: number[] = [], col: number[] = [], c = new T.Color(), mid = tops.reduce((s, [p]) => s.add(p), new T.Vector3()).divideScalar(tops.length);
+  const heart = new T.IcosahedronGeometry(1, 1).attributes.position; // a dark heart in every tuft, so no sky shows through
+  for (const [p, R] of tops) for (let i = 0; i < heart.count; i++) { const v = new T.Vector3().fromBufferAttribute(heart, i), o = p.clone().addScaledVector(v, R * 0.74), out = o.clone().sub(mid).normalize().add(v).normalize(); c.setHSL(0.28, 0.6, 0.1 + 0.06 * Math.max(0, v.y)); pos.push(o.x, o.y, o.z); nor.push(out.x, out.y, out.z); col.push(c.r, c.g, c.b); }
+  for (const [p, R] of tops) for (let i = 0; i < 120; i++) { const y = r() * 2 - 1, a = r() * 6.283, h = Math.sqrt(1 - y * y), n = new T.Vector3(Math.sin(a) * h, y, Math.cos(a) * h), o = p.clone().addScaledVector(n, R * (0.62 + r() * 0.42)), t = new T.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).cross(n).normalize(), b = n.clone().cross(t).addScaledVector(n, 0.5).normalize(), s = 2.4 + r() * 2.6, out = o.clone().sub(mid).normalize().add(n).normalize(), k = 0.55 + 0.45 * Math.max(0, (o.y - mid.y) / 60 + 0.5) ; c.setHSL(0.235 + r() * 0.06, 0.62, (0.19 + r() * 0.12) * k); const v = [o.clone().addScaledVector(b, -s), o.clone().addScaledVector(t, s * 0.62), o.clone().addScaledVector(b, s * 1.1), o.clone().addScaledVector(t, -s * 0.62)]; for (const q of [0, 1, 2, 0, 2, 3]) { pos.push(v[q].x, v[q].y, v[q].z); nor.push(out.x, out.y, out.z); col.push(c.r, c.g, c.b); } }
+  const leaf = new T.BufferGeometry(); leaf.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); leaf.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); leaf.setAttribute('color', new T.Float32BufferAttribute(col, 3)); return { wood: join(...wood), leaf, tops };
+}
+/** Shirts, a sheet and socks, drying. */
+function washing() {
+  const g: T.BufferGeometry[] = [], cut = (pts: [number, number][], c: string, x: number, y: number, s = 1) => { const q = new T.Shape(); pts.forEach(([a, b], i) => (i ? q.lineTo(a * s, b * s) : q.moveTo(a * s, b * s))); const e = new T.ExtrudeGeometry(q, { depth: 0.8, bevelEnabled: false }); g.push(P(e, c, [x, y, 0], [0.05, 0, (x % 7) * 0.006])); for (const k of [-1, 1]) g.push(P(slab(1.4, 6, 2.4, 0.3), '#e0b070', [x + k * 9 * s, y + 1, 0.4])); };
+  const tee: [number, number][] = [[-12, 0], [-5, 0], [0, -4], [5, 0], [12, 0], [22, -11], [16, -18], [11, -13], [11, -44], [-11, -44], [-11, -13], [-16, -18], [-22, -11]], sheet: [number, number][] = [[-26, 0], [26, 0], [26, -52], [-26, -50]], sock: [number, number][] = [[-4, 0], [4, 0], [4, -18], [13, -24], [10, -29], [-2, -26], [-4, -18]];
+  cut(tee, '#e2503f', -96, 0); cut(sheet, '#f3efe4', -36, 0); cut(tee, '#3f86d8', 22, 0, 0.8); cut(sock, '#ffc62e', 58, 0); cut(sock, '#ffc62e', 76, 0); cut(tee, '#f2ead8', 112, 0, 1.1);
+  g.push(P(tube(0.7, 0.7, 300, 6), '#e8e4d8', [0, 1.5, 0], [0, 0, HP])); for (const s of [-1, 1]) g.push(P(tube(3, 3.6, 128, 10), '#a9b4b8', [s * 150, -58, 0]), P(slab(5, 5, 60, 1), '#a9b4b8', [s * 150, 3, 0])); return join(...g);
+}
+function shed() { const g: T.BufferGeometry[] = [], r = rng(8); for (let i = 0; i < 12; i++) g.push(P(slab(9.4, 100, 76, 0.8), '#' + new T.Color('#5f8f9a').multiplyScalar(0.85 + r() * 0.25).getHexString(), [(i - 5.5) * 9.6, 50, 0])); for (const s of [-1, 1]) for (let i = 0; i < 6; i++) g.push(P(slab(16, 2.4, 92, 0.6), '#' + new T.Color('#8a4a38').multiplyScalar(0.8 + r() * 0.35).getHexString(), [s * (66 - i * 11.5), 96 + i * 7.4, 0], [0, 0, -s * 0.57])); const gb = new T.Shape(); gb.moveTo(-57, 0); gb.lineTo(57, 0); gb.lineTo(0, 37); g.push(P(new T.ExtrudeGeometry(gb, { depth: 74, bevelEnabled: false }), '#5f8f9a', [0, 98, -37])); g.push(P(slab(36, 78, 4, 1), '#f0e8d6', [0, 40, 38]), P(slab(30, 72, 4, 1), '#b9563f', [0, 38, 40])); return join(...g); }
+
+export function backdrop(sway: (m: T.Material, amp: number) => T.Material) {
+  const g = new T.Group(), paint = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), add = (q: T.BufferGeometry, x: number, y: number, z: number, yaw: number, s = 1, m: T.Material = paint) => { const o = new T.Mesh(q, m); o.position.set(x, y, z); o.rotation.y = yaw; o.scale.setScalar(s); g.add(o); return o; };
+  add(house('#e9dcc0', '#8b4a3c', '#fffaf0', '#2f7d86', 3), 20, -4, -262, 0); add(house('#c7d6dc', '#56606c', '#ffffff', '#c1553f', 9), -70, -4, 300, Math.PI, 0.95);
+  const leaves = wildGrass(), t1 = tree(5, 62), t2 = tree(12, 54); sway(leaves, 0.00006);
+  add(t1.wood, 218, 0, -120, 0.4); add(t1.leaf, 218, 0, -120, 0.4, 1, leaves); add(t2.wood, -216, 0, 96, 1.9); add(t2.leaf, -216, 0, 96, 1.9, 1, leaves); add(t2.wood, 214, 0, 214, 4, 0.9); add(t2.leaf, 214, 0, 214, 4, 0.9, leaves); add(t1.wood, -226, 0, -214, 3, 0.95); add(t1.leaf, -226, 0, -214, 3, 0.95, leaves);
+  // the tyre swing hangs over the fence
+  const rope = join(P(tube(0.6, 0.6, 70, 6), '#d8c49a', [0, -35, 0]), P(new T.TorusGeometry(11, 4.2, 10, 26), '#2a2c30', [0, -82, 0])); add(rope, 186, 152, -78, 0.9);
+  add(washing(), 206, 124, 40, -HP); add(shed(), -214, -2, -60, HP); return g;
+}
+/** Fence boards with grain, knots and a rail behind. */
+export function fence(m4 = new T.Matrix4()) {
+  const sh = new T.Shape(); sh.moveTo(-4.7, 0); sh.lineTo(4.7, 0); sh.lineTo(4.7, 64); sh.lineTo(2.6, 70); sh.lineTo(-2.6, 70); sh.lineTo(-4.7, 64); const plank = new T.ExtrudeGeometry(sh, { depth: 1.5, bevelSize: 0.4, bevelThickness: 0.4, bevelSegments: 2 }), c = new T.Color(), r = rng(31), g = new T.Group();
+  const wood = new T.MeshStandardMaterial({ roughness: 0.82 }); wood.onBeforeCompile = (s) => { s.vertexShader = 'varying vec3 vP; varying float vI;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vP = position; vI = instanceMatrix[3].x*.37 + instanceMatrix[3].z*.61;'); s.fragmentShader = `varying vec3 vP; varying float vI; float wh(vec2 p){ return fract(sin(dot(p,vec2(12.9,78.2)))*43758.5); } float wn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(wh(i),wh(i+vec2(1,0)),f.x),mix(wh(i+vec2(0,1)),wh(i+vec2(1,1)),f.x),f.y); }\n` + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n vec2 kp = vec2(vP.x, mod(vP.y + vI*7., 31.) - 15.); float kn = length(kp*vec2(1.,.5) - vec2(sin(vI)*2.5, 0.)), g = wn(vec2(vP.x*2.6 + vI*9. + 2.4/(kn+.7), vP.y*.11)), f = wn(vec2(vP.x*11. + vI, vP.y*.4)); diffuseColor.rgb *= (.66 + .42*g + .16*f) * mix(.42, 1., smoothstep(.5, 1.5, kn)) * mix(.6, 1., smoothstep(0., 22., vP.y));`); };
+  const f = new T.InstancedMesh(plank, wood, 120), rail = new T.InstancedMesh(slab(312, 6, 2.5, 0.6), wood, 8); let n = 0;
+  for (let side = 0; side < 4; side++) { const a = side * HP; for (let i = 0; i < 30; i++) { const t = (i - 14.5) * 10.3; f.setMatrixAt(n, m4.makeRotationFromEuler(new T.Euler(0, a + Math.PI, (r() - 0.5) * 0.02)).setPosition(Math.cos(a) * t + Math.sin(a) * 152, -4 + r() * 2.4, -Math.sin(a) * t + Math.cos(a) * 152)); f.setColorAt(n++, c.setHSL(0.075 + r() * 0.02, 0.45, 0.5 + r() * 0.12)); } for (const [j, y] of [[0, 18], [1, 50]]) { rail.setMatrixAt(side * 2 + j, m4.makeRotationY(a).setPosition(Math.sin(a) * 150, y, Math.cos(a) * 150)); rail.setColorAt(side * 2 + j, c.setHSL(0.08, 0.42, 0.56)); } }
+  f.frustumCulled = rail.frustumCulled = false; g.add(f, rail); return g;
+}
+/** The tall grass nobody mows, where the lawn ends. */
+export const wildGrass = () => chain(new T.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.25, side: T.DoubleSide }), 'wild', (s) => {
+  // one light for both faces, and a little sun through the blade: no black backs
+  s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n material.specularColorBlended *= .12; material.specularF90 = .1;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * vec3(.13, .15, .05);');
+});
+/** A clump of tall grass: folded blades that taper and arch over; `ears` adds stalks with a seed head. */
+export function clump(n: number, h: number, w: number, arch: number, ears: number, seed: number) {
+  const r = rng(seed), pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [], N = 6;
+  const put = (x: number, y: number, z: number, a: number, b: number, c: number, q: number[]) => { const l = Math.hypot(a, b, c) || 1; pos.push(x, y, z); nor.push(a / l, b / l, c / l); col.push(...q); return pos.length / 3 - 1; };
+  for (let i = 0; i < n + ears; i++) {
+    const ear = i >= n, f = (i * 2.4 + r() * 0.7) % 6.283, d = 0.25 + r() * 1.5, fx = Math.sin(f), fz = Math.cos(f), H = h * (ear ? 1.05 + r() * 0.15 : 0.55 + r() * 0.5), W = ear ? 0.13 : w * (0.75 + r() * 0.5), A = ear ? 0.22 : arch * (0.5 + r() * 0.8), tone = 0.85 + r() * 0.3, b0 = pos.length / 3;
+    const spine = (t: number) => { const e = A * t * t; return [d + H * 0.62 * e * (1 - 0.15 * t), H * (t - 0.42 * e * t)]; };
+    for (let k = 0; k <= N; k++) { const t = k / N, [o, y] = spine(t), [o1, y1] = spine(t + 0.02), tx = o1 - o, ty = y1 - y, tl = Math.hypot(tx, ty) || 1, g = ear ? W : W * Math.min(1, 0.62 + t * 1.5) * Math.pow(1 - t, 0.62), sh = (0.24 + 0.86 * Math.pow(t, 0.9)) * tone;
+      for (const u of [-1, 0, 1]) { const lift = u ? 0 : -0.34 * g, oo = o + lift * (ty / tl), yy = y - lift * (tx / tl), nx = -ty / tl, ny = tx / tl, c = sh * (u ? 1 : 1.3); // the fold runs down the middle
+        put(fx * oo + fz * u * g, yy, fz * oo - fx * u * g, fx * nx * 0.5 - fz * u * 0.45, 0.75 + ny * 0.5, fz * nx * 0.5 + fx * u * 0.45, [c, c, c * (1 - 0.2 * t)]); } }
+    for (let k = 0; k < N; k++) for (const u of [0, 1]) { const q = b0 + k * 3 + u; if (k === N - 1 && !ear) idx.push(q, q + 1, q + 4 - u); else idx.push(q, q + 1, q + 3, q + 3, q + 1, q + 4); }
+    if (ear) { const [o, y] = spine(1), L = h * 0.2, e0 = pos.length / 3; for (let k = 0; k <= 6; k++) { const t = k / 6, R = 0.52 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.08 + t * 0.92)), 0.7), oo = o + t * t * L * 0.45; for (let m = 0; m < 6; m++) { const a = (m / 6) * 6.283 + k * 0.52, ca = Math.cos(a), sa = Math.sin(a), g = (k % 2 ? 1.05 : 1.4) * tone; put(fx * oo + ca * R, y - 0.4 + t * L, fz * oo + sa * R, ca, 0.5, sa, [g * 5.2, g * 1.9, g * 2.6]); if (k) { const q = e0 + (k - 1) * 6, m1 = (m + 1) % 6; idx.push(q + m, q + 6 + m, q + m1, q + m1, q + 6 + m, q + 6 + m1); } } } }
+  }
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new T.Float32BufferAttribute(col, 3)); g.setIndex(idx); return g;
+}
