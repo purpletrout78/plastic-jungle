@@ -78,6 +78,17 @@ export class Sound {
       case 'myrifle': H(0.13, 0.5, 2600 * j, 500); T(190 * j, 0.1, 0.42, 'triangle', 60); H(0.03, 0.3, 6000, 4000, 'highpass'); break;
       case 'rifle': H(0.11, 0.3 * g, 1900 * j, 400); T(160 * j, 0.07, 0.16 * g, 'triangle', 60); break;
       case 'mg': case 'gun': H(0.08, 0.3 * g, 1300 * j, 400); T(120 * j, 0.07, 0.22 * g, 'square', 60, 700); break;
+      case 'myshotgun': case 'shotgun': { const q = n === 'myshotgun' ? 1 : g * 0.7; H(0.3, 0.95 * q, 1900 * j, 160, 'lowpass'); H(0.05, 0.4 * q, 5200, 3000, 'highpass'); T(110 * j, 0.24, 0.7 * q, 'triangle', 34); T(520, 0.04, 0.14 * q, 'square', 360, 2400, 0.34); T(760, 0.05, 0.15 * q, 'square', 520, 2600, 0.46); break; }
+      case 'mysniper': case 'sniper': { const q = n === 'mysniper' ? 1 : g * 0.8; H(0.07, 0.7 * q, 5200 * j, 1800, 'highpass'); H(0.7, 0.55 * q, 1500, 180, 'lowpass'); T(150 * j, 0.3, 0.6 * q, 'triangle', 36); T(900, 0.04, 0.12 * q, 'square', 640, 3000, 0.55); T(1200, 0.05, 0.12 * q, 'square', 900, 3000, 0.72); break; }
+      case 'head': T(1320, 0.05, 0.18, 'triangle', 1320, 5000); T(1980, 0.09, 0.18, 'triangle', 1980, 6000, 0.05); T(2640, 0.16, 0.14, 'triangle', 2640, 7000, 0.1); break;
+      case 'mine': T(320, 0.05, 0.2 * g, 'square', 240, 1600); T(980, 0.07, 0.14 * g, 'square', 980, 3000, 0.12); T(980, 0.07, 0.14 * g, 'square', 980, 3000, 0.26); break;
+      case 'mypistol': case 'pistol': { const q = n === 'mypistol' ? 1 : g * 0.6; H(0.09, 0.5 * q, 3200 * j, 700); T(260 * j, 0.09, 0.34 * q, 'triangle', 70); H(0.02, 0.25 * q, 7000, 4500, 'highpass'); break; }
+      case 'mysmg': case 'smg': { const q = n === 'mysmg' ? 1 : g * 0.6; H(0.06, 0.36 * q, 3600 * j, 900); T(230 * j, 0.05, 0.26 * q, 'triangle', 90); break; }
+      case 'ram': T(110 * j, 0.22, 0.75 * g, 'sine', 38); H(0.16, 0.55 * g, 1700 * j, 260); T(300 * j, 0.16, 0.2 * g, 'sawtooth', 120, 1100, 0.03); break;
+      case 'hoof': T(92 * j, 0.07, 0.34 * g, 'sine', 46); H(0.05, 0.13 * g, 900 * j, 260); break;
+      case 'swing': H(0.14, 0.3 * g, 900 * j, 2600); break;
+      case 'bash': T(150 * j, 0.14, 0.6 * g, 'sine', 50); H(0.07, 0.5 * g, 2600 * j, 700); T(720 * j, 0.05, 0.2 * g, 'square', 320, 2600); break;
+      case 'level': [0, 5, 9, 12].forEach((s, i) => T(523 * 2 ** (s / 12), 0.12, 0.15, 'square', undefined, 2600, i * 0.055)); break;
       case 'rocket': H(0.55, 0.45 * g, 900, 2600); T(130, 0.2, 0.3 * g, 'sawtooth', 50, 600); break;
       case 'cannon': H(0.4, 0.7 * g, 1200, 90, 'lowpass'); T(120, 0.35, 0.6 * g, 'sine', 32); break;
       case 'mortar': T(210, 0.16, 0.5 * g, 'sine', 70); H(0.12, 0.25 * g, 700); break;
