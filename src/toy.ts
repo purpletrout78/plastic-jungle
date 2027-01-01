@@ -134,17 +134,21 @@ export class Butterflies {
   private m = new T.Matrix4(); private q = new T.Quaternion(); private e = new T.Euler(0, 0, 0, 'YXZ'); private v = new T.Vector3(); private s = new T.Vector3();
   update(t: number, on: boolean) {
     this.group.visible = on; if (!on) return;
-    this.at.forEach((b, i) => {
-      const a = t * 0.35 + b.p, x = b.x + Math.sin(a) * b.r + Math.sin(a * 2.7) * 2, z = b.z + Math.cos(a * 0.8) * b.r, y = ground(x, z) + 3.4 + Math.sin(t * 1.9 + b.p) * 0.9 + Math.sin(a * 1.3) * 1.2;
+    const at = this.at, w0 = this.wings[0], w1 = this.wings[1];
+    for (let i = 0; i < at.length; i++) {
+      const b = at[i], a = t * 0.35 + b.p, x = b.x + Math.sin(a) * b.r + Math.sin(a * 2.7) * 2, z = b.z + Math.cos(a * 0.8) * b.r, y = ground(x, z) + 3.4 + Math.sin(t * 1.9 + b.p) * 0.9 + Math.sin(a * 1.3) * 1.2;
       const flap = Math.sin(t * (13 + b.s * 5) + b.p) * 1.05 + 0.25, yaw = Math.atan2(Math.cos(a) * b.r + Math.cos(a * 2.7) * 5.4, -Math.sin(a * 0.8) * b.r * 0.8);
-      this.wings.forEach((w, k) => { this.e.set(-0.25, yaw, k ? -flap : flap); w.setMatrixAt(i, this.m.compose(this.v.set(x, y, z), this.q.setFromEuler(this.e), this.s.setScalar(b.s))); });
-    });
-    for (const w of this.wings) w.instanceMatrix.needsUpdate = true;
+      this.v.set(x, y, z); this.s.setScalar(b.s);
+      this.e.set(-0.25, yaw, flap); w0.setMatrixAt(i, this.m.compose(this.v, this.q.setFromEuler(this.e), this.s));
+      this.e.set(-0.25, yaw, -flap); w1.setMatrixAt(i, this.m.compose(this.v, this.q.setFromEuler(this.e), this.s));
+    }
+    w0.instanceMatrix.needsUpdate = true; w1.instanceMatrix.needsUpdate = true;
   }
 }
 
 /** Uploads only the part of a pool in use, not the whole buffer. */
 export function flush(m: T.InstancedMesh, n: number) {
   m.count = n; m.visible = n > 0; if (!n) return; // an empty pool would still be walked through twice a frame
-  for (const a of [m.instanceMatrix, m.instanceColor]) if (a) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+  const mx = m.instanceMatrix; mx.clearUpdateRanges(); mx.addUpdateRange(0, n * mx.itemSize); mx.needsUpdate = true;
+  const cl = m.instanceColor; if (cl) { cl.clearUpdateRanges(); cl.addUpdateRange(0, n * cl.itemSize); cl.needsUpdate = true; }
 }

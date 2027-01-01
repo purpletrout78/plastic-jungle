@@ -16,7 +16,7 @@ const WEATHERS: Weather[] = ['sunny', 'golden', 'rain'], WEATHER_NAMES = ['Sunny
 const set = { sens: 1, invert: false, vol: 0.8, music: 0.5, q: 2, weather: 0, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, level: 1, coop: false, map: 'garden' as MapId, play: 'ffa' as Mode, ...(store.get('set') || {}) }, save = () => store.set('set', set); set.look = clean(set.look ?? { style: 1 }); if (!store.get('v3')) { set.look.style = 1; store.set('v3', 1); save(); } // since version 3 figures stand on their own feet unless asked otherwise
 const activeWeather = (): Weather => WEATHERS[set.weather] || 'sunny';
 if (!isMode(set.play)) set.play = 'ffa'; const modeOf = (m: Mode) => MODES.find((q) => q.id === m)!;
-const activeMap = (): MapId => (MAPS.some((m) => m.id === set.map) ? set.map : 'garden') as MapId;
+const MAP_IDS = MAPS.map((q) => q.id), activeMap = (): MapId => (MAPS.some((m) => m.id === set.map) ? set.map : 'garden') as MapId;
 const mapName = (id?: string) => MAPS.find((m) => m.id === id)?.name || 'Garden';
 const snd = new Sound(), net = new Net(), lobbyDir = new LobbyDirectory(); let view: View;
 interface LobbyPlayer { id: string; name: string; team: number; host: boolean }
@@ -487,7 +487,7 @@ function frame(now: number) {
     else { buildPos = null; view.setBuildPreview(null); }
   } else { buildPos = null; view.setBuildPreview(null); }
   if (net.role === 'host' && lobby.pub && (mode === 'lobby' || mode === 'play') && (announceTimer -= dt) <= 0) { announceTimer = 45; announceLobby(mode === 'lobby' ? 'waiting' : 'playing'); }
-  if (h && h.team !== side) redress(h.team); if (!halt || (still -= raw) <= 0) { still = halt ? 250 : 0; view.update(sim, halt ? 0.0001 : dt, h ? me : null, mode !== 'play' || !h ? 'title' : command ? 'command' : 'play', sel); } if (!halt) view.adapt(raw); if (mode !== 'play' && !menu.inert) view.ahead(MAPS.map((q) => q.id));
+  if (h && h.team !== side) redress(h.team); if (!halt || (still -= raw) <= 0) { still = halt ? 250 : 0; view.update(sim, halt ? 0.0001 : dt, h ? me : null, mode !== 'play' || !h ? 'title' : command ? 'command' : 'play', sel); } if (!halt) view.adapt(raw); if (mode !== 'play' && !menu.inert) view.ahead(MAP_IDS);
   if (h) { drawHud(h, dt); if (sim.rules) hint(); else todo(); } if (toastT > 0 && (toastT -= dt) <= 0) $('#toast').style.opacity = '0'; if (banT > 0 && (banT -= dt) <= 0) $('#banner').style.opacity = '0'; for (let i = alerts.length - 1; i >= 0; i--) if ((alerts[i].t -= dt) <= 0) alerts.splice(i, 1);
   if (mode === 'play' && sim.winner >= 0 && !over) { if (overT <= 0) overT = sim.rules ? 4.4 : 1.6; if ((overT -= dt) <= 0) results(); } if (mode !== 'play' && (sim.winner >= 0 || sim.rules)) { sim = new Sim(set.level, currentMap.id); sim.staff(); }
   let chop = 0, heat = 0, tankVol = h && sim.bodies.get(me.ride)?.k === K.Tank ? 0.85 : 0, tankMove = tankVol > 0 ? me.moving : false; const ear = view.cam.position; for (const b of sim.bodies.values()) { const d = Math.hypot(b.x - ear.x, b.z - ear.z); if (b.k === K.Heli) chop = Math.max(chop, 1 - d / 55); if (b.k === K.Tank && !b.dead && !(h && b.id === me.ride)) { const tv = (1 - d / 42) * 0.55; if (tv > tankVol) { tankVol = tv; tankMove = b.moving; } } if (h && b.team !== h.team && !b.dead && b.team < 3 && b.k !== K.Hill && d < 45) heat += 0.12; }
