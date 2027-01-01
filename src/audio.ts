@@ -1,4 +1,7 @@
 const clamp01 = (x: number) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
+const clampPan = (x: number) => (Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0);
+const SOFT_SFX_VOICES = 40;
+const MAX_SFX_VOICES = 56;
 
 /** Every sound is synthesised here: no samples, no licences, nothing to download. */
 export class Sound {
@@ -7,17 +10,28 @@ export class Sound {
   private bed: { wind: GainNode; creek: GainNode; rain: GainNode } | null = null;
   private eng: { g: GainNode; saw: OscillatorNode; sub: OscillatorNode; lp: BiquadFilterNode } | null = null;
   private ambActive = false; private ambHeat = 0; private creekLvl = 0; private rainLvl = 0; private nextChirp = 0;
+  private voices = 0;
   start() {
-    if (this.ctx) { if (this.ctx.state !== 'running') void this.ctx.resume(); return; }
+    if (this.ctx) {
+      if (this.ctx.state === 'closed') {
+        if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
+        this.ctx = null; this.rot = null; this.bed = null; this.eng = null;
+        this.voices = 0; this.last = {};
+      } else {
+        if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => { /* ignore */ });
+        return;
+      }
+    }
     try {
       const c = (this.ctx = new AudioContext()), comp = c.createDynamicsCompressor();
+      this.voices = 0; this.last = {};
       this.out = c.createGain(); this.sfx = c.createGain(); this.mus = c.createGain(); this.amb = c.createGain(); this.amb.gain.value = 1;
-      comp.threshold.value = -16; comp.ratio.value = 5;
+      comp.threshold.value = -16; comp.knee.value = 18; comp.ratio.value = 5; comp.attack.value = 0.003; comp.release.value = 0.2;
       this.sfx.connect(this.out); this.mus.connect(this.out); this.amb.connect(this.out); this.out.connect(comp); comp.connect(c.destination);
       this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       this.next = c.currentTime + 0.2; this.nextChirp = c.currentTime + 1.2 + Math.random() * 1.8; this.level();
       // Continuous helicopter rotor loop.
-      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), o = c.createOscillator(), og = c.createGain(); s.buffer = this.noise; s.loop = true; f.type = 'lowpass'; f.frequency.value = 420; g.gain.value = 0; o.type = 'square'; o.frequency.value = 13; og.gain.value = 0; const am = c.createGain(); am.gain.value = 0.5; o.connect(am.gain); s.connect(f); f.connect(am); am.connect(g); g.connect(this.sfx); s.start(); o.start(); this.rot = { g, o };
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), o = c.createOscillator(); s.buffer = this.noise; s.loop = true; f.type = 'lowpass'; f.frequency.value = 420; g.gain.value = 0; o.type = 'square'; o.frequency.value = 13; const am = c.createGain(); am.gain.value = 0.5; o.connect(am.gain); s.connect(f); f.connect(am); am.connect(g); g.connect(this.sfx); s.start(); o.start(); this.rot = { g, o };
       // Continuous ambient garden & rain beds (grass wind, creek babble, rain patter).
       const loop = (offset: number, filter: BiquadFilterNode, extra?: BiquadFilterNode) => {
         const src = c.createBufferSource(), lg = c.createGain();
@@ -48,32 +62,131 @@ export class Sound {
       if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
       try { void this.ctx?.close(); } catch { /* ignore */ }
       this.ctx = null; this.rot = null; this.bed = null; this.eng = null;
+      this.voices = 0; this.last = {};
     }
   }
-  level() { if (!this.ctx) return; const t = this.ctx.currentTime; this.out.gain.setTargetAtTime(this.muted ? 0 : this.volume, t, 0.03); this.mus.gain.setTargetAtTime(this.music * 0.5, t, 0.1); }
-  rotor(v: number) { if (this.rot && this.ctx) this.rot.g.gain.setTargetAtTime(clamp01(v) * 0.5, this.ctx.currentTime, 0.15); }
+  level() {
+    const c = this.ctx; if (!c || c.state === 'closed' || !this.out || !this.mus) return;
+    const t = c.currentTime;
+    this.out.gain.setTargetAtTime(this.muted ? 0 : clamp01(this.volume), t, 0.03);
+    this.mus.gain.setTargetAtTime(clamp01(this.music) * 0.5, t, 0.1);
+  }
+  rotor(v: number) {
+    const c = this.ctx; if (!this.rot || !c || c.state === 'closed') return;
+    this.rot.g.gain.setTargetAtTime(clamp01(v) * 0.5, c.currentTime, 0.15);
+  }
   ambience(creekNear: number, heat: number, rainLevel: number, active: boolean): void {
     const k = clamp01(creekNear), h = clamp01(heat), r = clamp01(rainLevel);
     this.ambActive = active; this.creekLvl = k; this.ambHeat = h; this.rainLvl = r;
-    if (!this.ctx || !this.bed) return;
-    const t = this.ctx.currentTime;
+    const c = this.ctx; if (!c || c.state === 'closed' || !this.bed) return;
+    const t = c.currentTime;
     this.bed.wind.gain.setTargetAtTime(active ? 0.16 * (1 - 0.4 * h) : 0, t, 0.25);
     this.bed.creek.gain.setTargetAtTime(active ? 0.22 * k : 0, t, 0.22);
     this.bed.rain.gain.setTargetAtTime(active ? 0.1 * r : 0, t, 0.35);
   }
   tank(v: number, moving: boolean): void {
-    if (!this.eng || !this.ctx) return;
-    const t = this.ctx.currentTime, lv = clamp01(v), rev = moving && lv > 0.01;
+    const c = this.ctx; if (!this.eng || !c || c.state === 'closed') return;
+    const t = c.currentTime, lv = clamp01(v), rev = moving && lv > 0.01;
     this.eng.g.gain.setTargetAtTime(lv * (rev ? 0.34 : 0.22), t, 0.14);
     this.eng.saw.frequency.setTargetAtTime(rev ? 68 : 46, t, 0.18);
     this.eng.sub.frequency.setTargetAtTime(rev ? 44 : 32, t, 0.18);
     this.eng.lp.frequency.setTargetAtTime(rev ? 220 : 140, t, 0.18);
   }
-  private tone(f: number, t: number, len: number, g: number, type: OscillatorType = 'triangle', to = f, cut = 0, bus = this.sfx, pan = 0) { const c = this.ctx!, o = c.createOscillator(), a = c.createGain(), pk = Math.max(0.0002, g); o.type = type; o.frequency.setValueAtTime(f, t); if (to !== f) o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + len); a.gain.setValueAtTime(0.0001, t); a.gain.exponentialRampToValueAtTime(pk, t + Math.min(0.008, len / 4)); a.gain.exponentialRampToValueAtTime(0.0001, t + len); let n: AudioNode = a; o.connect(a); if (cut) { const b = c.createBiquadFilter(); b.type = 'lowpass'; b.frequency.value = cut; n.connect(b); n = b; } if (pan) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); n.connect(p); n = p; } n.connect(bus); o.start(t); o.stop(t + len + 0.02); }
-  private hiss(t: number, len: number, g: number, f: number, to = f, type: BiquadFilterType = 'bandpass', bus = this.sfx, pan = 0) { const c = this.ctx!, s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(), pk = Math.max(0.0002, g); s.buffer = this.noise; s.loop = true; b.type = type; b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(Math.max(30, to), t + len); a.gain.setValueAtTime(0.0001, t); a.gain.linearRampToValueAtTime(pk, t + Math.min(0.002, len / 4)); a.gain.exponentialRampToValueAtTime(0.0001, t + len); s.connect(b); b.connect(a); let n: AudioNode = a; if (pan) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); n.connect(p); n = p; } n.connect(bus); s.start(t, Math.random() * this.noise.duration); s.stop(t + len + 0.02); }
+  private tone(f: number, t: number, len: number, g: number, type: OscillatorType = 'triangle', to = f, cut = 0, bus = this.sfx, pan = 0) {
+    const c = this.ctx; if (!c || c.state !== 'running') return;
+    if (!Number.isFinite(f) || f <= 0 || !Number.isFinite(len) || len <= 0.001 || !Number.isFinite(g) || g <= 0) return;
+    const pk = Math.max(0.0002, Math.min(2, g)), isSfx = bus === this.sfx;
+    if (isSfx && (this.voices >= MAX_SFX_VOICES || (this.voices >= SOFT_SFX_VOICES && pk < 0.12))) return;
+    const nyq = c.sampleRate * 0.5, st = Number.isFinite(t) ? Math.max(0, t) : c.currentTime;
+    const f0 = Math.min(nyq, Math.max(20, f)), f1 = Number.isFinite(to) && to > 0 ? Math.min(nyq, Math.max(20, to)) : f0;
+    const pVal = clampPan(pan);
+    const o = c.createOscillator(), a = c.createGain();
+    let b: BiquadFilterNode | null = null, p: StereoPannerNode | null = null;
+    o.type = type;
+    o.frequency.setValueAtTime(f0, st);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, st + len);
+    a.gain.setValueAtTime(0.0001, st);
+    a.gain.exponentialRampToValueAtTime(pk, st + Math.min(0.008, len / 4));
+    a.gain.exponentialRampToValueAtTime(0.0001, st + len);
+    let n: AudioNode = a;
+    o.connect(a);
+    if (Number.isFinite(cut) && cut > 0) {
+      b = c.createBiquadFilter(); b.type = 'lowpass'; b.frequency.value = Math.min(nyq, Math.max(20, cut));
+      n.connect(b); n = b;
+    }
+    if (pVal !== 0) {
+      p = c.createStereoPanner(); p.pan.value = pVal;
+      n.connect(p); n = p;
+    }
+    n.connect(bus);
+    let done = false, counted = false;
+    const clean = () => {
+      if (done) return; done = true;
+      o.onended = null;
+      try { o.disconnect(); } catch { /* ignore */ }
+      try { a.disconnect(); } catch { /* ignore */ }
+      if (b) try { b.disconnect(); } catch { /* ignore */ }
+      if (p) try { p.disconnect(); } catch { /* ignore */ }
+      if (counted && this.voices > 0) this.voices--;
+    };
+    o.onended = clean;
+    try {
+      o.start(st);
+      o.stop(st + len + 0.02);
+      if (isSfx) { this.voices++; counted = true; }
+    } catch { clean(); }
+  }
+  private hiss(t: number, len: number, g: number, f: number, to = f, type: BiquadFilterType = 'bandpass', bus = this.sfx, pan = 0) {
+    const c = this.ctx; if (!c || c.state !== 'running' || !this.noise) return;
+    if (!Number.isFinite(f) || f <= 0 || !Number.isFinite(len) || len <= 0.001 || !Number.isFinite(g) || g <= 0) return;
+    const pk = Math.max(0.0002, Math.min(2, g)), isSfx = bus === this.sfx;
+    if (isSfx && (this.voices >= MAX_SFX_VOICES || (this.voices >= SOFT_SFX_VOICES && pk < 0.12))) return;
+    const nyq = c.sampleRate * 0.5, st = Number.isFinite(t) ? Math.max(0, t) : c.currentTime;
+    const f0 = Math.min(nyq, Math.max(30, f)), f1 = Number.isFinite(to) && to > 0 ? Math.min(nyq, Math.max(30, to)) : f0;
+    const pVal = clampPan(pan);
+    const s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain();
+    let p: StereoPannerNode | null = null;
+    s.buffer = this.noise; s.loop = true;
+    b.type = type;
+    b.frequency.setValueAtTime(f0, st);
+    if (f1 !== f0) b.frequency.exponentialRampToValueAtTime(f1, st + len);
+    a.gain.setValueAtTime(0.0001, st);
+    a.gain.linearRampToValueAtTime(pk, st + Math.min(0.002, len / 4));
+    a.gain.exponentialRampToValueAtTime(0.0001, st + len);
+    s.connect(b); b.connect(a);
+    let n: AudioNode = a;
+    if (pVal !== 0) {
+      p = c.createStereoPanner(); p.pan.value = pVal;
+      n.connect(p); n = p;
+    }
+    n.connect(bus);
+    let done = false, counted = false;
+    const clean = () => {
+      if (done) return; done = true;
+      s.onended = null;
+      try { s.disconnect(); } catch { /* ignore */ }
+      try { b.disconnect(); } catch { /* ignore */ }
+      try { a.disconnect(); } catch { /* ignore */ }
+      if (p) try { p.disconnect(); } catch { /* ignore */ }
+      if (counted && this.voices > 0) this.voices--;
+    };
+    s.onended = clean;
+    try {
+      const offset = this.noise.duration > 0 ? Math.random() * this.noise.duration : 0;
+      s.start(st, offset);
+      s.stop(st + len + 0.02);
+      if (isSfx) { this.voices++; counted = true; }
+    } catch { clean(); }
+  }
   /** `near` is 1 beside the listener and 0 out of earshot; `pan` runs from -1 to 1. */
   fx(n: string, near = 1, pan = 0, v = 0) {
-    const c = this.ctx; if (!c || c.state !== 'running' || near < 0.04) return; const t = c.currentTime, gap = ({ rifle: 0.04, mg: 0.06, gun: 0.1, flame: 0.09, bite: 0.07, squish: 0.05, boom: 0.06, crack: 0.05, step: 0.12, whistle: 0.45, whiz: 0.14, radio: 0.25 } as Record<string, number>)[n] ?? 0.03; if (t - (this.last[n] || 0) < gap) return; this.last[n] = t; const j = 0.93 + Math.random() * 0.14, g = near * near; const T = (f: number, l: number, a: number, ty?: OscillatorType, to?: number, cut?: number, d = 0) => this.tone(f, t + d, l, a, ty, to, cut, this.sfx, pan), H = (l: number, a: number, f: number, to?: number, ty?: BiquadFilterType, d = 0) => this.hiss(t + d, l, a, f, to, ty, this.sfx, pan);
+    const c = this.ctx; if (!c || c.state !== 'running' || !Number.isFinite(near) || near < 0.04) return;
+    const t = c.currentTime, gap = ({ rifle: 0.04, mg: 0.06, gun: 0.1, flame: 0.09, bite: 0.07, squish: 0.05, boom: 0.06, crack: 0.05, step: 0.12, whistle: 0.45, whiz: 0.14, radio: 0.25 } as Record<string, number>)[n] ?? 0.03;
+    const prev = this.last[n] ?? -Infinity;
+    if (t - prev < gap) return;
+    this.last[n] = t;
+    const j = 0.93 + Math.random() * 0.14, nr = clamp01(near), g = nr * nr, pn = clampPan(pan);
+    const T = (f: number, l: number, a: number, ty?: OscillatorType, to?: number, cut?: number, d = 0) => this.tone(f, t + d, l, a, ty, to, cut, this.sfx, pn), H = (l: number, a: number, f: number, to?: number, ty?: BiquadFilterType, d = 0) => this.hiss(t + d, l, a, f, to, ty, this.sfx, pn);
     switch (n) {
       case 'myrifle': H(0.13, 0.5, 2600 * j, 500); T(190 * j, 0.1, 0.42, 'triangle', 60); H(0.03, 0.3, 6000, 4000, 'highpass'); break;
       case 'rifle': H(0.11, 0.3 * g, 1900 * j, 400); T(160 * j, 0.07, 0.16 * g, 'triangle', 60); break;
@@ -121,8 +234,11 @@ export class Sound {
     }
   }
   private tick() {
-    const c = this.ctx; if (!c || c.state !== 'running') return; const now = c.currentTime;
-    if (this.next < now) this.next = now + 0.05;
+    const c = this.ctx; if (!c) return;
+    if (c.state === 'closed') { if (this.timer !== null) { clearInterval(this.timer); this.timer = null; } return; }
+    if (c.state !== 'running') return;
+    const now = c.currentTime;
+    if (!Number.isFinite(this.next) || this.next < now) this.next = now + 0.05;
     while (this.next < now + 0.18) { if (this.playing) this.bar(this.next, this.beat); this.beat++; this.next += 60 / 112 / 4; }
     if (this.ambActive && !this.muted && this.ambHeat < 0.45 && this.rainLvl < 0.4) {
       if (now >= this.nextChirp) {
@@ -140,7 +256,7 @@ export class Sound {
   }
   /** Toy-box march: hand drums and a marimba line, with a snare that joins when the shooting is close. */
   private bar(t: number, b: number) {
-    const s = b & 15, bar = (b >> 4) & 7, r = 196 * 2 ** ([0, 0, 5, 0, -2, -2, 3, 5][bar] / 12), n = (x: number) => r * 2 ** (x / 12), h = this.heat, M = this.mus;
+    const s = b & 15, bar = (b >> 4) & 7, r = 196 * 2 ** ([0, 0, 5, 0, -2, -2, 3, 5][bar] / 12), n = (x: number) => r * 2 ** (x / 12), h = clamp01(this.heat), M = this.mus;
     if (s === 0 || s === 10 || (h > 0.5 && s === 6)) this.tone(98, t, 0.2, 0.5, 'sine', 48, 0, M); if (s % 4 === 2 || s === 7) this.tone(230, t, 0.09, 0.16, 'sine', 170, 0, M, 0.3); if (s === 12 || s === 15) this.tone(310, t, 0.07, 0.14, 'sine', 240, 0, M, -0.3); if (s % 2 === 0) this.hiss(t, 0.03, 0.05, 7500, 6000, 'highpass', M, 0.2);
     if (h > 0.25 && (s === 4 || s === 12 || ((s === 14 || s === 15) && bar % 2))) this.hiss(t, 0.1, 0.1 + h * 0.14, 2200, 1400, 'bandpass', M);
     const mel = [0, -1, 7, -1, 4, 7, -1, 9, 12, -1, 9, 7, -1, 4, 2, -1][(s + (bar % 2) * 4) & 15]; if (mel >= 0 && bar % 4 !== 3) { this.tone(n(12 + mel), t, 0.2, 0.11, 'sine', n(12 + mel), 0, M, -0.15); this.tone(n(24 + mel), t, 0.05, 0.04, 'triangle', n(24 + mel), 0, M, -0.15); } if (s % 8 === 0 || s === 6) this.tone(n(0) / 2, t, 0.24, 0.22, 'triangle', n(0) / 2, 500, M); if (bar > 3 && s === 0) for (const x of [0, 4, 7]) this.tone(n(x), t, 1.8, 0.04, 'sawtooth', n(x), 700, M, 0.2);
