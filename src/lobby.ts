@@ -1,4 +1,7 @@
-import { SimplePool, finalizeEvent, generateSecretKey, type Event } from 'nostr-tools';
+import type { SimplePool, Event } from 'nostr-tools';
+
+/** Only people who look for a server download this. */
+const nostr = () => import('nostr-tools');
 
 const RELAYS = [
   'wss://relay.damus.io',
@@ -7,8 +10,8 @@ const RELAYS = [
   'wss://relay.snort.social',
 ];
 const LOBBY_KIND = 42;
-const GAME_TAG = 'plastic-jungle';
-const LOBBY_TAG = 'plastic-jungle-lobby';
+const GAME_TAG = 'plastic-jungle-modes1';
+const LOBBY_TAG = 'plastic-jungle-modes1-lobby';
 const SK_STORAGE_KEY = 'pj-lobby-sk';
 const ROOM_CODE_RE = /^[A-Z0-9]{4,8}$/;
 const WINDOW_SECONDS = 240;
@@ -46,7 +49,7 @@ const hexToBytes = (hex: string): Uint8Array => {
   return out;
 };
 
-function loadSecretKey(): Uint8Array {
+function loadSecretKey(generateSecretKey: () => Uint8Array): Uint8Array {
   try {
     const saved = localStorage.getItem(SK_STORAGE_KEY);
     if (saved && /^[0-9a-f]{64}$/i.test(saved)) return hexToBytes(saved);
@@ -78,21 +81,26 @@ function raceTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
   });
 }
 
-const tagValue = (tags: string[][], key: string): string =>
-  tags.find((t) => t[0] === key)?.[1] ?? '';
+const tagValue = (tags: string[][], key: string): string => {
+  const v = tags.find((t) => Array.isArray(t) && t[0] === key)?.[1];
+  return typeof v === 'string' ? v : '';
+};
+
+const cleanText = (raw: string, max: number, fallback: string): string =>
+  raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) || fallback;
 
 /** Public server directory backed by decentralized relay events with Plastic Jungle-specific tags. */
 export class LobbyDirectory {
-  private pool = new SimplePool();
-  private sk = loadSecretKey();
+  private kit: Promise<{ pool: SimplePool; sk: Uint8Array; sign: typeof import('nostr-tools').finalizeEvent }> | null = null;
+  private open() { return (this.kit ??= nostr().then((n) => ({ pool: new n.SimplePool(), sk: loadSecretKey(n.generateSecretKey), sign: n.finalizeEvent })).catch((e) => { this.kit = null; throw e; })); }
 
   async announce(info: LobbyAnnounce): Promise<void> {
-    const roomCode = info.roomCode.trim().toUpperCase();
+    const roomCode = typeof info.roomCode === 'string' ? info.roomCode.trim().toUpperCase() : '';
     if (!ROOM_CODE_RE.test(roomCode)) return;
-    const name = info.name.trim().slice(0, 48) || 'Plastic Jungle';
-    const hostName = info.hostName.trim().slice(0, 24) || 'Host';
-    const players = Math.max(0, Math.floor(info.players));
-    const maxPlayers = Math.max(1, Math.floor(info.maxPlayers));
+    const name = cleanText(typeof info.name === 'string' ? info.name : '', 48, 'Plastic Jungle');
+    const hostName = cleanText(typeof info.hostName === 'string' ? info.hostName : '', 24, 'Host');
+    const maxPlayers = Number.isFinite(info.maxPlayers) ? Math.min(16, Math.max(1, Math.floor(info.maxPlayers))) : 4;
+    const players = Number.isFinite(info.players) ? Math.min(maxPlayers, Math.max(0, Math.floor(info.players))) : 0;
     try {
       const tags: string[][] = [
         ['t', GAME_TAG],
@@ -105,17 +113,19 @@ export class LobbyDirectory {
         ['maxPlayers', String(maxPlayers)],
         ['status', info.status],
       ];
-      if (info.map) tags.push(['map', info.map]);
-      const event = finalizeEvent(
+      const rawMap = typeof info.map === 'string' ? info.map.trim().toLowerCase() : '';
+      if (rawMap === 'garden' || rawMap === 'kitchen' || rawMap === 'desk') tags.push(['map', rawMap]);
+      const { pool, sk, sign } = await this.open();
+      const event = sign(
         {
           kind: LOBBY_KIND,
           created_at: Math.floor(Date.now() / 1000),
           tags,
           content: `Plastic Jungle server "${name}" (${players}/${maxPlayers}) [${info.status}]`,
         },
-        this.sk,
+        sk,
       );
-      await raceTimeout(Promise.allSettled(this.pool.publish(RELAYS, event)), ANNOUNCE_TIMEOUT_MS, []);
+      await raceTimeout(Promise.allSettled(pool.publish(RELAYS, event)), ANNOUNCE_TIMEOUT_MS, []);
     } catch {
       // Silently ignore relay failures so hosting is never blocked
     }
@@ -124,7 +134,8 @@ export class LobbyDirectory {
   async fetch(excludeRoomCode?: string): Promise<PublicLobby[]> {
     let events: Event[] = [];
     try {
-      const query = this.pool
+      const { pool } = await this.open();
+      const query = pool
         .querySync(
           RELAYS,
           {
@@ -141,11 +152,12 @@ export class LobbyDirectory {
       return [];
     }
 
+    const nowSec = Math.floor(Date.now() / 1000);
     const latest = new Map<string, { updatedAt: number; lobby: PublicLobby | null }>();
     for (const ev of events) {
       if (!Array.isArray(ev?.tags)) continue;
       const isPj = ev.tags.some(
-        (t) => (t[0] === 'game' && t[1] === GAME_TAG) || (t[0] === 't' && t[1] === LOBBY_TAG),
+        (t) => Array.isArray(t) && ((t[0] === 'game' && t[1] === GAME_TAG) || (t[0] === 't' && t[1] === LOBBY_TAG)),
       );
       if (!isPj) continue;
 
@@ -155,7 +167,8 @@ export class LobbyDirectory {
       const status = tagValue(ev.tags, 'status');
       if (status !== 'waiting' && status !== 'playing' && status !== 'closed') continue;
 
-      const updatedAt = typeof ev.created_at === 'number' ? ev.created_at : 0;
+      const updatedAt = typeof ev.created_at === 'number' && Number.isFinite(ev.created_at) ? ev.created_at : 0;
+      if (updatedAt <= nowSec - WINDOW_SECONDS || updatedAt > nowSec + 60) continue;
       const prev = latest.get(roomCode);
       if (prev && (updatedAt < prev.updatedAt || (updatedAt === prev.updatedAt && status !== 'closed'))) {
         continue;
@@ -166,12 +179,12 @@ export class LobbyDirectory {
         continue;
       }
 
-      const hostName = tagValue(ev.tags, 'hostName').trim().slice(0, 24) || 'Host';
-      const name = tagValue(ev.tags, 'lobbyName').trim().slice(0, 48) || `${hostName}'s War`;
+      const hostName = cleanText(tagValue(ev.tags, 'hostName'), 24, 'Host');
+      const name = cleanText(tagValue(ev.tags, 'lobbyName'), 48, `${hostName}'s War`);
       const rawPlayers = Number.parseInt(tagValue(ev.tags, 'players'), 10);
       const rawMax = Number.parseInt(tagValue(ev.tags, 'maxPlayers'), 10);
-      const players = Number.isFinite(rawPlayers) && rawPlayers >= 0 ? rawPlayers : 0;
-      const maxPlayers = Number.isFinite(rawMax) && rawMax >= 1 ? rawMax : 4;
+      const maxPlayers = Number.isFinite(rawMax) && rawMax >= 1 ? Math.min(rawMax, 16) : 4;
+      const players = Number.isFinite(rawPlayers) && rawPlayers >= 0 ? Math.min(rawPlayers, maxPlayers) : 0;
       const rawMap = tagValue(ev.tags, 'map').trim().toLowerCase();
       const map = rawMap === 'garden' || rawMap === 'kitchen' || rawMap === 'desk' ? rawMap : 'garden';
 
@@ -192,8 +205,10 @@ export class LobbyDirectory {
   }
 
   close(): void {
+    const kit = this.kit;
+    this.kit = null;
     try {
-      this.pool.close(RELAYS);
+      void kit?.then((k) => k.pool.close(RELAYS)).catch(() => {});
     } catch {
       // Ignore close errors
     }

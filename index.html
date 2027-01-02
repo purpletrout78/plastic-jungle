@@ -5,22 +5,30 @@
 <title>Plastic Jungle</title>
 <meta name="description" content="Two toy armies fight for a garden jungle, and the ants fight both of them.">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
+<style>#boot{position:fixed;inset:0;z-index:99;display:grid;place-content:center;justify-items:center;gap:14px;background:radial-gradient(circle at 50% 40%,rgba(151,190,77,.998),rgba(74,117,40,.998));color:#fff8e2;font:700 18px Rubik Variable,Rubik,system-ui,sans-serif;transition:opacity .4s}#boot.gone{opacity:0;pointer-events:none}#boot b{font:400 clamp(40px,8vw,84px)/.9 'Black Ops One',Impact,sans-serif;text-align:center;text-shadow:0 5px 0 #2f4a1c}#boot em{display:block;font-style:normal;color:#ffc93d}#boot p{margin:0}#boot div{width:min(320px,70vw);height:18px;padding:3px;border:3px solid #2f4a1c;border-radius:12px;background:#2f4a1c}#boot i{display:block;width:4%;height:100%;border-radius:8px;background:#ffc93d;transition:width .25s}</style>
 </head>
 <body>
 <canvas id="c" aria-label="Game view"></canvas>
 <div id="hud" hidden>
-  <div id="top"><div class="side a"><b></b><span>Cobalt</span><div class="tk"><i></i></div></div><div id="pts"></div><div class="side b"><b></b><span>Amber</span><div class="tk"><i></i></div></div><p id="hold"></p></div>
+  <div id="top"><div class="side a"><b></b><span></span><div class="tk"><i></i></div></div><div id="pts"></div><div class="side b"><b></b><span></span><div class="tk"><i></i></div></div><p id="hold"></p></div>
+  <div id="score" hidden></div>
   <div id="todo"></div>
   <div id="marks"></div><div id="dirs"></div><div id="vig"></div>
-  <div id="cross"><i></i><i></i><i></i><i></i><u></u></div><div id="hit"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><u></u></div><div id="hit"></div><div id="scope"><i></i><i></i><b></b></div><div id="combo"></div>
   <div id="cap"><span></span><div><i></i></div></div>
   <div id="banner" role="status"><b></b><span></span></div><div id="toast" role="status"></div><div id="prompt"></div>
-  <div id="me"><div id="hp"><i></i><b></b></div><div id="gun"><b></b><span></span></div><div id="nade"></div></div>
+  <div id="me"><div id="face"></div><div id="hp"><i></i><b></b></div><div id="gun"><b></b><small></small><span></span></div><div id="clip"><i></i></div><div id="nade"></div><div id="ammo"></div></div>
   <div id="bar"></div>
-  <div id="side"><canvas id="map" width="400" height="400"></canvas><p id="net"></p></div>
-  <div id="dead"><b>You are down</b><span></span></div><div id="box"></div><p id="cmdtip"></p>
+  <div id="feed" role="log"></div><div id="side"><canvas id="map" width="400" height="400"></canvas><p id="net"></p></div>
+  <div id="dead"><b>You are down</b><span></span><span></span></div><div id="box"></div><p id="cmdtip"></p>
 </div>
 <div id="menu"></div>
+<div id="boot" role="status"><b>Plastic <em>Jungle</em></b><p>Setting up the toys</p><div><i></i></div></div>
+<script>
+// Something failed while the opening screen is up: say so and offer another try, never a bar that stands still.
+(function () { var fail = function (e) { var b = document.getElementById('boot'); if (!b || b.dataset.failed || (e.target && e.target !== window && e.target.tagName !== 'SCRIPT')) return; b.dataset.failed = 1; b.querySelector('p').textContent = 'The toys did not arrive. Check your connection and try again.'; var t = document.createElement('button'); t.textContent = 'Try again'; t.onclick = function () { location.reload(); }; b.lastElementChild.replaceWith(t); };
+addEventListener('error', fail, true); addEventListener('unhandledrejection', fail); })();
+</script>
 <script type="module" src="./src/main.ts"></script>
 </body>
 </html>

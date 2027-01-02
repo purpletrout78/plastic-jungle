@@ -1,0 +1,13 @@
+import { Sim } from '../src/sim'; import { K, MINE_ARM } from '../src/defs'; import { ground, POINTS } from '../src/map';
+let bad = 0; const ok = (n: string, c: unknown) => { console.log(c ? 'PASS' : 'FAIL', n); if (!c) bad++; };
+const make = () => { const s = new Sim(1, 'garden'); s.bodies.clear(); const h = s.addHero('me', 'Me', 0), at = POINTS[0]; h.x = at.x; h.z = at.z; h.y = ground(h.x, h.z); h.hero!.safe = 0; h.cd = 0; return { s, h }; };
+const foe = (s: Sim, h: any, d: number, k = K.Rifle) => { const q = s.spawn(k, 1, h.x + d, h.z, 0)!; q.x = h.x + d; q.z = h.z; q.y = ground(q.x, q.z); return q; };
+const aimAt = (s: Sim, h: any, q: any, up = 0) => { const o = s.muzzle(h), c = s.mid(q); return [c.x - o.x, c.y + up - o.y, c.z - o.z] as const; };
+{ const { s, h } = make(), q = foe(s, h, 5); s.fire(h, 3, ...aimAt(s, h, q), 0); ok('shotgun locked until bought', q.hp === 55 && s.ev.every((e) => e[0] !== 's')); h.hero!.owns = 31; s.fire(h, 3, ...aimAt(s, h, q), 0); ok('shotgun drops a rifleman up close ' + q.hp.toFixed(0), q.dead); }
+{ const { s, h } = make(); h.hero!.owns = 31; const q = foe(s, h, 9, K.Tank); s.fire(h, 3, ...aimAt(s, h, q), 0); ok('shotgun barely marks a tank ' + q.hp.toFixed(0), q.hp > 340); }
+{ const { s, h } = make(); h.hero!.owns = 31; const q = foe(s, h, 8); s.fire(h, 4, ...aimAt(s, h, q), q.id); ok('sniper drops a rifleman', q.dead); }
+{ const { s, h } = make(), q = foe(s, h, 6), p = foe(s, h, -6); s.fire(h, 0, ...aimAt(s, h, q), q.id); const body = 55 - q.hp; h.cd = 0; s.fire(h, 0, ...aimAt(s, h, p, 0.72), p.id); ok(`head ${(55 - p.hp).toFixed(1)} over body ${body.toFixed(1)}`, 55 - p.hp > body * 1.5); ok('head is reported', s.ev.some((e) => e[0] === 'h' && e[4] === 1)); }
+{ const { s, h } = make(); ok('mine needs barracks', s.layMine(h) !== ''); const b = s.spawn(K.Barracks, 0, -90, 0, 0)!; s.armies[0].cash = 500; ok('mine laid', s.layMine(h) === '' && s.mines.length === 1 && s.armies[0].cash === 475); ok('not two on one spot', s.layMine(h) !== '');
+  const snap = JSON.parse(JSON.stringify(s.snapshot([]))), c = new Sim(1, 'garden'); c.apply(snap, 'me'); ok('mine reaches the other players', c.mines.length === 1 && Math.abs(c.mines[0].x - s.mines[0].x) < 0.1); void b;
+  h.x += 30; const mate = s.spawn(K.Rifle, 0, s.mines[0].x, s.mines[0].z, 0)!; for (let i = 0; i < 30 * (MINE_ARM + 0.5); i++) (s as any).trip(1 / 30); ok('friends are safe', s.mines.length === 1 && !mate.dead); const q = s.spawn(K.Rifle, 1, s.mines[0].x, s.mines[0].z, 0)!; q.x = s.mines[0].x; q.z = s.mines[0].z; q.y = ground(q.x, q.z); (s as any).trip(1 / 30); ok('enemy sets it off', q.dead && !s.mines.length); }
+process.exit(bad ? 1 : 0);
